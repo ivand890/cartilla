@@ -2,7 +2,9 @@
 
 import { ClipboardList, Dog as DogIcon, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { sizes, type Application, type Cartilla, type Dog } from "../lib/cartilla";
+import { searchKey, sizes, type Application, type Cartilla, type Dog } from "../lib/cartilla";
+import { vaccines } from "../lib/pendientes";
+import PendingCare from "./pending-care";
 
 type Editor =
   | { type: "dog"; dog?: Dog }
@@ -15,10 +17,6 @@ const dateFormat = new Intl.DateTimeFormat("es-MX", {
 
 function formattedDate(date: string) {
   return dateFormat.format(new Date(date + "T00:00:00Z"));
-}
-
-function searchKey(text: string) {
-  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
 }
 
 async function getCartilla(): Promise<Cartilla> {
@@ -43,10 +41,29 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
+function ApplicationFields({ record }: { record?: Application }) {
+  const [kind, setKind] = useState(record?.kind ?? "vaccine");
+  const [name, setName] = useState(record?.name ?? "");
+  return (
+    <>
+      <label>Tipo <select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="vaccine">Vacuna</option><option value="dewormer">Desparasitación</option></select></label>
+      <div className="application-name">
+        <label>{kind === "vaccine" ? "Nombre de la vacuna" : "Nombre del desparasitante"} <input name="name" required maxLength={100} value={name} onChange={event => setName(event.target.value)}/></label>
+        {kind === "vaccine" && <div className="vaccine-choices" aria-label="Vacunas frecuentes">
+          {vaccines.map(vaccine => <button type="button" className="secondary" key={vaccine} onClick={() => setName(vaccine)} aria-pressed={name === vaccine}>{vaccine}</button>)}
+        </div>}
+      </div>
+      <label>Fecha de aplicación <input name="date" type="date" required defaultValue={record?.date}/></label>
+      <label><span>Próxima fecha <span className="optional">· Opcional</span></span><input name="nextDate" type="date" defaultValue={record?.nextDate ?? ""}/></label>
+    </>
+  );
+}
+
 export default function Dashboard() {
   const [data, setData] = useState<Cartilla | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
+  const [view, setView] = useState<"registry" | "pending">("registry");
   const [size, setSize] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setSaving] = useState(false);
@@ -112,11 +129,12 @@ export default function Dashboard() {
     mutationId.current ??= crypto.randomUUID();
     void mutate({
       action: record ? "editApplication" : "addApplication", id: record?.id ?? mutationId.current, dogId: dog.id,
-      kind: form.get("kind"), name: form.get("name"), date: form.get("date"),
+      kind: form.get("kind"), name: form.get("name"), date: form.get("date"), nextDate: form.get("nextDate") || null,
     }, "Aplicación guardada.");
   }
 
   const dogs = data?.dogs ?? [];
+  const showPending = data?.canEdit && view === "pending";
   const visible = dogs.filter((dog) => (!size || dog.size === size) && searchKey(dog.name).includes(searchKey(query)));
   const metrics = [
     { label: "Perritos registrados", value: dogs.length, icon: DogIcon, color: "green" },
@@ -141,63 +159,70 @@ export default function Dashboard() {
           </div>
         </section>
 
-        <section className="metrics" aria-label="Resumen del refugio">
-          {metrics.map(({ label, value, icon: Icon, color }) => (
-            <div className="metric" key={label}>
-              <span className={"metric-icon " + color}><Icon size={23}/></span>
-              <div><strong>{data ? value : "—"}</strong><span>{label}</span></div>
-            </div>
-          ))}
-        </section>
+        {data?.canEdit && <nav className="views" aria-label="Vistas de la cartilla">
+          <button type="button" aria-pressed={view === "registry"} onClick={() => setView("registry")}><PawPrint size={18}/> Cartilla</button>
+          <button type="button" aria-pressed={view === "pending"} onClick={() => setView("pending")}><ClipboardList size={18}/> Pendientes</button>
+        </nav>}
 
-        <section className="registry" aria-labelledby="registry-title">
-          <div className="registry-header">
-            <h2 id="registry-title">Perritos del refugio</h2>
-            {data?.canEdit && <button className="primary" onClick={() => open({ type: "dog" })}><Plus size={19}/> Agregar perrito</button>}
-          </div>
-          <div aria-live="polite" role="status" className={notice ? "notice" : "sr-only"}>{notice}</div>
-          {loadError && <div className="state" role="alert"><p>{loadError}</p><button className="secondary" onClick={refresh}>Reintentar</button></div>}
-          {!loadError && !data && <div className="state" role="status">Cargando cartilla…</div>}
-          {data && dogs.length > 0 && (
-            <>
-              <div className="filters">
-                <label className="search"><Search size={19}/><span className="sr-only">Buscar por nombre</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar por nombre"/></label>
-                <label className="select-wrap"><span className="sr-only">Filtrar por tamaño</span><select value={size} onChange={event => setSize(event.target.value)}><option value="">Todos los tamaños</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
+        <div aria-live="polite" role="status" className={notice ? "notice" : "sr-only"}>{notice}</div>
+        {loadError && <div className="state" role="alert"><p>{loadError}</p><button className="secondary" onClick={refresh}>Reintentar</button></div>}
+        {showPending ? <PendingCare dogs={dogs} onRegister={dog => open({ type: "application", dog })}/> : <>
+          <section className="metrics" aria-label="Resumen del refugio">
+            {metrics.map(({ label, value, icon: Icon, color }) => (
+              <div className="metric" key={label}>
+                <span className={"metric-icon " + color}><Icon size={23}/></span>
+                <div><strong>{data ? value : "—"}</strong><span>{label}</span></div>
               </div>
-              {visible.length === 0 ? <div className="state">No hay perritos que coincidan con la búsqueda.</div> : (
-                <div className="dog-list">
-                  {visible.map(dog => {
-                    const dewormer = dog.applications.find(item => item.kind === "dewormer");
-                    const vaccines = [...new Map(dog.applications.filter(item => item.kind === "vaccine").reverse().map(item => [searchKey(item.name), item])).values()]
-                      .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, "es-MX"));
-                    return (
-                      <article className="dog-row" key={dog.id} aria-label={dog.name}>
-                        <div className="dog-profile"><span className="dog-avatar"><PawPrint size={23}/></span><div><h3>{dog.name}</h3><span>{dog.size}</span></div></div>
-                        <div className="cell"><span className="cell-label"><Shield size={15}/> Última desparasitación</span>
-                          {dewormer ? <div className="entry"><strong>{dewormer.name}</strong><time dateTime={dewormer.date}>{formattedDate(dewormer.date)}</time></div> : <span className="missing">Sin registro</span>}
-                        </div>
-                        <div className="cell"><span className="cell-label"><Syringe size={15}/> Vacunas registradas</span>
-                          {vaccines.length ? vaccines.map(item => <div className="entry" key={item.id}><strong>{item.name}</strong><time dateTime={item.date}>{formattedDate(item.date)}</time></div>) : <span className="missing">Sin registro</span>}
-                        </div>
-                        <div className="row-actions">
-                          {data.canEdit && <button className="secondary" onClick={() => open({ type: "application", dog })}><Plus size={17}/> Registrar aplicación</button>}
-                          <button className="text-button" onClick={() => open({ type: "history", dog })}>Ver historial</button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-          {data && dogs.length === 0 && (
-            <div className="state empty">
-              <span className="empty-icon"><ClipboardList size={27}/></span>
-              <h3>Aún no hay perritos registrados</h3>
-              {data.canEdit && <p>Agrega el primer perrito para empezar a registrar sus aplicaciones.</p>}
+            ))}
+          </section>
+
+          <section className="registry" aria-labelledby="registry-title">
+            <div className="registry-header">
+              <h2 id="registry-title">Perritos del refugio</h2>
+              {data?.canEdit && <button className="primary" onClick={() => open({ type: "dog" })}><Plus size={19}/> Agregar perrito</button>}
             </div>
-          )}
-        </section>
+            {!loadError && !data && <div className="state" role="status">Cargando cartilla…</div>}
+            {data && dogs.length > 0 && (
+              <>
+                <div className="filters">
+                  <label className="search"><Search size={19}/><span className="sr-only">Buscar por nombre</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar por nombre"/></label>
+                  <label className="select-wrap"><span className="sr-only">Filtrar por tamaño</span><select value={size} onChange={event => setSize(event.target.value)}><option value="">Todos los tamaños</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
+                </div>
+                {visible.length === 0 ? <div className="state">No hay perritos que coincidan con la búsqueda.</div> : (
+                  <div className="dog-list">
+                    {visible.map(dog => {
+                      const dewormer = dog.applications.find(item => item.kind === "dewormer");
+                      const vaccines = [...new Map(dog.applications.filter(item => item.kind === "vaccine").reverse().map(item => [searchKey(item.name), item])).values()]
+                        .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, "es-MX"));
+                      return (
+                        <article className="dog-row" key={dog.id} aria-label={dog.name}>
+                          <div className="dog-profile"><span className="dog-avatar"><PawPrint size={23}/></span><div><h3>{dog.name}</h3><span>{dog.size}</span></div></div>
+                          <div className="cell"><span className="cell-label"><Shield size={15}/> Última desparasitación</span>
+                            {dewormer ? <div className="entry"><strong>{dewormer.name}</strong><time dateTime={dewormer.date}>{formattedDate(dewormer.date)}</time></div> : <span className="missing">Sin registro</span>}
+                          </div>
+                          <div className="cell"><span className="cell-label"><Syringe size={15}/> Vacunas registradas</span>
+                            {vaccines.length ? vaccines.map(item => <div className="entry" key={item.id}><strong>{item.name}</strong><time dateTime={item.date}>{formattedDate(item.date)}</time></div>) : <span className="missing">Sin registro</span>}
+                          </div>
+                          <div className="row-actions">
+                            {data.canEdit && <button className="secondary" onClick={() => open({ type: "application", dog })}><Plus size={17}/> Registrar aplicación</button>}
+                            <button className="text-button" onClick={() => open({ type: "history", dog })}>Ver historial</button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+            {data && dogs.length === 0 && (
+              <div className="state empty">
+                <span className="empty-icon"><ClipboardList size={27}/></span>
+                <h3>Aún no hay perritos registrados</h3>
+                {data.canEdit && <p>Agrega el primer perrito para empezar a registrar sus aplicaciones.</p>}
+              </div>
+            )}
+          </section>
+        </>}
       </main>
       {editor?.type === "dog" && (
         <Modal title={editor.dog ? "Editar ficha" : "Agregar perrito"} onClose={() => !saving && open(null)}>
@@ -213,9 +238,7 @@ export default function Dashboard() {
         <Modal title={editor.record ? "Editar aplicación" : "Registrar aplicación"} onClose={() => !saving && open(null)}>
           <p className="modal-note">{editor.dog.name}</p>
           <form onSubmit={event => saveApplication(event, editor.dog, editor.record)}>
-            <label>Tipo <select name="kind" defaultValue={editor.record?.kind ?? "vaccine"}><option value="vaccine">Vacuna</option><option value="dewormer">Desparasitación</option></select></label>
-            <label>Nombre de la vacuna o producto <input name="name" required maxLength={100} defaultValue={editor.record?.name}/></label>
-            <label>Fecha de aplicación <input name="date" type="date" required defaultValue={editor.record?.date}/></label>
+            <ApplicationFields record={editor.record}/>
             {error && <p className="error" role="alert">{error}</p>}
             {confirmRemove ? <div className="confirm"><p>¿Eliminar esta aplicación del historial?</p><div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={() => setConfirmRemove(false)}>Volver</button><button type="button" className="danger" disabled={saving} onClick={() => mutate({ action: "removeApplication", id: editor.record?.id }, "Aplicación eliminada.")}>Eliminar aplicación</button></div></div> : (
               <div className="modal-actions">
@@ -235,7 +258,7 @@ export default function Dashboard() {
               {editor.dog.applications.map(record => (
                 <li key={record.id}><span className={"metric-icon " + (record.kind === "vaccine" ? "purple" : "yellow")}>
                   {record.kind === "vaccine" ? <Syringe size={18}/> : <Shield size={18}/>}
-                </span><div><span>{record.kind === "vaccine" ? "Vacuna" : "Desparasitación"}</span><strong>{record.name}</strong><time dateTime={record.date}>{formattedDate(record.date)}</time></div>
+                </span><div><span>{record.kind === "vaccine" ? "Vacuna" : "Desparasitación"}</span><strong>{record.name}</strong><time dateTime={record.date}>{formattedDate(record.date)}</time>{record.nextDate && <span>Próxima fecha <time dateTime={record.nextDate}>{formattedDate(record.nextDate)}</time></span>}</div>
                 {data?.canEdit && <button className="icon-button" aria-label={"Editar " + record.name + " del " + formattedDate(record.date)} onClick={() => open({ type: "application", dog: editor.dog, record })}><Pencil size={17}/></button>}</li>
               ))}
             </ul>

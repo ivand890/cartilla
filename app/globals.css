@@ -126,3 +126,38 @@ form input, form select { font-weight: 400; }
   .dog-row { padding: 13px; gap: 13px; }
   .empty { min-height: 173px; }
 }
+
+.views { display: flex; gap: 6px; padding: 5px; width: fit-content; max-width: 100%; margin-top: 20px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.views button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; border: 0; border-radius: 8px; padding: 7px 14px; background: transparent; color: var(--muted); font-weight: 650; }
+.views button:hover { background: #f3f8f2; color: var(--ink); }
+.views button[aria-pressed="true"] { background: #e5f1e5; color: #235945; }
+.pending-care { margin-top: 26px; }
+.pending-heading p { margin-top: 7px; color: var(--muted); }
+.pending-totals { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; margin-top: 18px; }
+.pending-card { border: 1px solid var(--line); border-radius: 15px; background: #fff; padding: 17px; }
+.pending-card-heading { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; }
+.pending-card-heading h3, .pending-list-title { font-size: 1.1rem; }
+.pending-card-heading p { color: var(--muted); font-size: .9375rem; margin-top: 3px; }
+.pending-card-heading strong, .tally dd { color: var(--ink); font-variant-numeric: tabular-nums; }
+.tally { display: grid; margin: 0; }
+.tally div { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding: 7px 0; }
+.tally div:last-child { padding-bottom: 0; }
+.tally dd { margin: 0; font-weight: 700; }
+.pending-list-title { margin: 23px 0 12px; display: flex; align-items: center; gap: 8px; }
+.pending-list-title span { background: #e5f1e5; color: var(--green); border-radius: 999px; padding: 3px 8px; font-size: .875rem; }
+.pending-tags { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 0; }
+.pending-tag { display: inline-block; font-size: .875rem; font-weight: 650; border-radius: 7px; padding: 3px 7px; }
+.vaccine-choices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.vaccine-choices .secondary { min-height: 36px; padding: 5px 10px; }
+.vaccine-choices [aria-pressed="true"] { background: #ede8f8; color: #634989; border-color: #d8c9ee; }
+.optional { color: var(--muted); font-size: .875rem; font-weight: 400; }
+@media (max-width: 580px) {
+  .pending-totals { grid-template-columns: 1fr; gap: 8px; }
+  .pending-card { padding: 13px; }
+}
+.size-breakdown { margin-top: 11px; font-size: .875rem; }
+.size-breakdown summary { cursor: pointer; color: var(--green); font-weight: 650; padding-block: 6px; }
+.size-breakdown table { width: 100%; margin-top: 4px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.size-breakdown th, .size-breakdown td { border-bottom: 1px solid var(--line); padding: 7px 2px; text-align: center; }
+.size-breakdown th:first-child { text-align: left; }
+.size-breakdown tbody th { font-weight: 500; }

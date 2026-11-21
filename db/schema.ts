@@ -12,4 +12,5 @@ export const applications = sqliteTable("applications", {
   kind: text("kind").notNull(),
   name: text("name").notNull(),
   date: text("date").notNull(),
+  nextDate: text("next_date"),
 }, (table) => [index("applications_dog_id").on(table.dogId)]);

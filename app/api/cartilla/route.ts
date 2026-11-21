@@ -15,6 +15,7 @@ const applicationInput = z.object({
   kind: z.enum(["vaccine", "dewormer"]),
   name,
   date,
+  nextDate: date.nullish(),
 });
 
 const mutation = z.discriminatedUnion("action", [
@@ -23,7 +24,15 @@ const mutation = z.discriminatedUnion("action", [
   applicationInput.extend({ action: z.literal("addApplication"), id }),
   applicationInput.omit({ dogId: true }).extend({ action: z.literal("editApplication"), id }),
   z.object({ action: z.literal("removeApplication"), id }),
-]);
+]).superRefine((data, ctx) => {
+  if ("nextDate" in data && data.nextDate && data.nextDate <= data.date) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["nextDate"],
+      message: "La próxima fecha debe ser posterior a la fecha de aplicación.",
+    });
+  }
+});
 
 function reply(payload: unknown, status = 200) {
   return Response.json(payload, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -63,7 +72,10 @@ export async function POST(request: Request) {
     return reply({ error: "La solicitud no es válida." }, 400);
   }
   const parsed = mutation.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return reply({ error: "Revisa el nombre, el tamaño y la fecha." }, 400);
+  if (!parsed.success) {
+    const nextDateError = parsed.error.issues.find(issue => issue.path[0] === "nextDate" && issue.code === "custom");
+    return reply({ error: nextDateError?.message ?? "Revisa el nombre, el tamaño y las fechas." }, 400);
+  }
 
   const db = getDb();
   switch (parsed.data.action) {
@@ -79,15 +91,15 @@ export async function POST(request: Request) {
       break;
     }
     case "addApplication": {
-      const { id, dogId, kind, name, date } = parsed.data;
+      const { id, dogId, kind, name, date, nextDate } = parsed.data;
       const existing = await db.select({ id: dogs.id }).from(dogs).where(eq(dogs.id, dogId));
       if (!existing.length) return reply({ error: "No se encontró el perrito." }, 404);
-      await db.insert(applications).values({ id, dogId, kind, name, date }).onConflictDoNothing();
+      await db.insert(applications).values({ id, dogId, kind, name, date, nextDate }).onConflictDoNothing();
       break;
     }
     case "editApplication": {
-      const { id, kind, name, date } = parsed.data;
-      const rows = await db.update(applications).set({ kind, name, date }).where(eq(applications.id, id)).returning({ id: applications.id });
+      const { id, kind, name, date, nextDate } = parsed.data;
+      const rows = await db.update(applications).set({ kind, name, date, nextDate }).where(eq(applications.id, id)).returning({ id: applications.id });
       if (!rows.length) return reply({ error: "No se encontró el registro." }, 404);
       break;
     }

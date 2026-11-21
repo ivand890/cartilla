@@ -1,4 +1,4 @@
-export const sizes = ["Pequeño", "Mediano", "Grande"] as const;
+export const sizes = ["Extra chico", "Pequeño", "Mediano", "Grande", "Extra grande"] as const;
 
 export type Application = {
   id: string;
@@ -6,6 +6,7 @@ export type Application = {
   kind: string;
   name: string;
   date: string;
+  nextDate?: string | null;
 };
 
 export type Dog = {
@@ -16,3 +17,7 @@ export type Dog = {
 };
 
 export type Cartilla = { dogs: Dog[]; canEdit: boolean };
+
+export function searchKey(text: string) {
+  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
+}
