@@ -1,3 +1,4 @@
+import { expiryStatus } from "./vigencia";
 import { searchKey, sizes, type Application, type Dog } from "./cartilla";
 
 export const vaccines = ["Rabia", "Bordetella", "Quíntuple"] as const;
@@ -8,15 +9,6 @@ const vaccineAliases: Record<Vaccine, RegExp> = {
   Bordetella: /\bbordetella\b/,
   Quíntuple: /\bquintuple\b/,
 };
-
-const mexicoDate = new Intl.DateTimeFormat("es-MX", {
-  timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit",
-});
-
-export function todayInMexico() {
-  const parts = mexicoDate.formatToParts(new Date());
-  return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value).join("-");
-}
 
 function vaccineType(name: string) {
   const normalized = searchKey(name);
@@ -31,7 +23,7 @@ function newest(previous: Application | undefined, candidate: Application) {
 }
 
 function needsCare(record: Application | undefined, today: string) {
-  return !record || Boolean(record.nextDate && record.nextDate <= today);
+  return !record || Boolean(record.nextDate && expiryStatus(record.nextDate, today) === "expired");
 }
 
 export function getPendingCare(dogs: Dog[], today: string) {

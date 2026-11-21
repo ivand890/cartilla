@@ -1,3 +1,5 @@
+import type { ValidityPeriod } from "./vigencia";
+
 export const sizes = ["Extra chico", "Pequeño", "Mediano", "Grande", "Extra grande"] as const;
 
 export type Application = {
@@ -7,6 +9,7 @@ export type Application = {
   name: string;
   date: string;
   nextDate?: string | null;
+  validity?: ValidityPeriod | null;
 };
 
 export type Dog = {

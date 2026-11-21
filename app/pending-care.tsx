@@ -2,16 +2,16 @@
 
 import { Check, PawPrint, Plus, Shield, Syringe } from "lucide-react";
 import { sizes, type Dog } from "../lib/cartilla";
-import { getPendingCare, todayInMexico } from "../lib/pendientes";
+import { getPendingCare } from "../lib/pendientes";
 
-export default function PendingCare({ dogs, onRegister }: { dogs: Dog[]; onRegister: (dog: Dog) => void }) {
-  const summary = getPendingCare(dogs, todayInMexico());
+export default function PendingCare({ dogs, today, onRegister }: { dogs: Dog[]; today: string; onRegister: (dog: Dog) => void }) {
+  const summary = getPendingCare(dogs, today);
 
   return (
     <section className="registry pending-care" aria-labelledby="pending-title">
       <div className="pending-heading">
         <h2 id="pending-title">Pendientes del refugio</h2>
-        <p>Se cuenta una aplicación pendiente si falta su registro o si ya llegó la próxima fecha que anotaste.</p>
+        <p>Se cuenta una aplicación pendiente si falta su registro o si ya venció.</p>
       </div>
 
       <div className="pending-totals">

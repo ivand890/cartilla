@@ -4,6 +4,7 @@ import { ClipboardList, Dog as DogIcon, PawPrint, Pencil, Plus, Search, Shield, 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { searchKey, sizes, type Application, type Cartilla, type Dog } from "../lib/cartilla";
 import { vaccines } from "../lib/pendientes";
+import { calculateExpiry, expiryStatus, todayInMexico, validityLabel, validityPeriods, type ValidityPeriod } from "../lib/vigencia";
 import PendingCare from "./pending-care";
 
 type Editor =
@@ -41,9 +42,39 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
+const statusLabels = { current: "Vigente", soon: "Por vencer", expired: "Vencida" } as const;
+
+function ValidityBadge({ record, today }: { record: Application; today: string }) {
+  if (record.date > today || !record.nextDate) {
+    return <span className="validity-info"><span className="missing">{record.date > today ? "Aplicación futura" : "Sin vigencia registrada"}</span></span>;
+  }
+  const status = expiryStatus(record.nextDate, today);
+
+  return (
+    <span className="validity-info">
+      <span className={`validity-badge ${status}`}>{statusLabels[status]}</span>
+      <span className="validity-date">{status === "expired" ? "Venció el" : "Vence el"} <time dateTime={record.nextDate}>{formattedDate(record.nextDate)}</time></span>
+    </span>
+  );
+}
+
+function ApplicationEntry({ record, today }: { record: Application; today: string }) {
+  return (
+    <div className="entry">
+      <strong>{record.name}</strong>
+      <time dateTime={record.date}>{formattedDate(record.date)}</time>
+      <ValidityBadge record={record} today={today}/>
+    </div>
+  );
+}
+
 function ApplicationFields({ record }: { record?: Application }) {
   const [kind, setKind] = useState(record?.kind ?? "vaccine");
   const [name, setName] = useState(record?.name ?? "");
+  const [date, setDate] = useState(record?.date ?? "");
+  const legacyExpiry = record?.validity ? null : record?.nextDate;
+  const [validity, setValidity] = useState<ValidityPeriod | "legacy" | "">(record?.validity ?? (legacyExpiry ? "legacy" : ""));
+  const expiry = validity === "legacy" ? legacyExpiry : validity ? calculateExpiry(date, validity) : null;
   return (
     <>
       <label>Tipo <select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="vaccine">Vacuna</option><option value="dewormer">Desparasitación</option></select></label>
@@ -53,8 +84,21 @@ function ApplicationFields({ record }: { record?: Application }) {
           {vaccines.map(vaccine => <button type="button" className="secondary" key={vaccine} onClick={() => setName(vaccine)} aria-pressed={name === vaccine}>{vaccine}</button>)}
         </div>}
       </div>
-      <label>Fecha de aplicación <input name="date" type="date" required defaultValue={record?.date}/></label>
-      <label><span>Próxima fecha <span className="optional">· Opcional</span></span><input name="nextDate" type="date" defaultValue={record?.nextDate ?? ""}/></label>
+      <label>Fecha de aplicación <input name="date" type="date" required value={date} onChange={event => setDate(event.target.value)}/></label>
+      <label>
+        <span>Vigencia <span className="optional">· Opcional</span></span>
+        <select name="validity" value={validity} onChange={event => setValidity(event.target.value as typeof validity)}>
+          <option value="">Sin vigencia registrada</option>
+          {legacyExpiry && <option value="legacy">Conservar vencimiento registrado</option>}
+          <optgroup label="Meses">
+            {validityPeriods.filter(period => period.endsWith("m")).map(period => <option key={period} value={period}>{validityLabel(period)}</option>)}
+          </optgroup>
+          <optgroup label="Años">
+            {validityPeriods.filter(period => period.endsWith("y")).map(period => <option key={period} value={period}>{validityLabel(period)}</option>)}
+          </optgroup>
+        </select>
+        {expiry && <span className="optional">Vencimiento <time dateTime={expiry}>{formattedDate(expiry)}</time></span>}
+      </label>
     </>
   );
 }
@@ -127,13 +171,17 @@ export default function Dashboard() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     mutationId.current ??= crypto.randomUUID();
+    const validity = form.get("validity");
     void mutate({
       action: record ? "editApplication" : "addApplication", id: record?.id ?? mutationId.current, dogId: dog.id,
-      kind: form.get("kind"), name: form.get("name"), date: form.get("date"), nextDate: form.get("nextDate") || null,
+      kind: form.get("kind"), name: form.get("name"), date: form.get("date"),
+      validity: validity === "legacy" ? null : validity || null,
+      nextDate: validity === "legacy" ? record?.nextDate : null,
     }, "Aplicación guardada.");
   }
 
   const dogs = data?.dogs ?? [];
+  const today = todayInMexico();
   const showPending = data?.canEdit && view === "pending";
   const visible = dogs.filter((dog) => (!size || dog.size === size) && searchKey(dog.name).includes(searchKey(query)));
   const metrics = [
@@ -166,7 +214,7 @@ export default function Dashboard() {
 
         <div aria-live="polite" role="status" className={notice ? "notice" : "sr-only"}>{notice}</div>
         {loadError && <div className="state" role="alert"><p>{loadError}</p><button className="secondary" onClick={refresh}>Reintentar</button></div>}
-        {showPending ? <PendingCare dogs={dogs} onRegister={dog => open({ type: "application", dog })}/> : <>
+        {showPending ? <PendingCare dogs={dogs} today={today} onRegister={dog => open({ type: "application", dog })}/> : <>
           <section className="metrics" aria-label="Resumen del refugio">
             {metrics.map(({ label, value, icon: Icon, color }) => (
               <div className="metric" key={label}>
@@ -198,10 +246,10 @@ export default function Dashboard() {
                         <article className="dog-row" key={dog.id} aria-label={dog.name}>
                           <div className="dog-profile"><span className="dog-avatar"><PawPrint size={23}/></span><div><h3>{dog.name}</h3><span>{dog.size}</span></div></div>
                           <div className="cell"><span className="cell-label"><Shield size={15}/> Última desparasitación</span>
-                            {dewormer ? <div className="entry"><strong>{dewormer.name}</strong><time dateTime={dewormer.date}>{formattedDate(dewormer.date)}</time></div> : <span className="missing">Sin registro</span>}
+                            {dewormer ? <ApplicationEntry record={dewormer} today={today}/> : <span className="missing">Sin registro</span>}
                           </div>
                           <div className="cell"><span className="cell-label"><Syringe size={15}/> Vacunas registradas</span>
-                            {vaccines.length ? vaccines.map(item => <div className="entry" key={item.id}><strong>{item.name}</strong><time dateTime={item.date}>{formattedDate(item.date)}</time></div>) : <span className="missing">Sin registro</span>}
+                            {vaccines.length ? vaccines.map(item => <ApplicationEntry key={item.id} record={item} today={today}/>) : <span className="missing">Sin registro</span>}
                           </div>
                           <div className="row-actions">
                             {data.canEdit && <button className="secondary" onClick={() => open({ type: "application", dog })}><Plus size={17}/> Registrar aplicación</button>}
@@ -258,7 +306,7 @@ export default function Dashboard() {
               {editor.dog.applications.map(record => (
                 <li key={record.id}><span className={"metric-icon " + (record.kind === "vaccine" ? "purple" : "yellow")}>
                   {record.kind === "vaccine" ? <Syringe size={18}/> : <Shield size={18}/>}
-                </span><div><span>{record.kind === "vaccine" ? "Vacuna" : "Desparasitación"}</span><strong>{record.name}</strong><time dateTime={record.date}>{formattedDate(record.date)}</time>{record.nextDate && <span>Próxima fecha <time dateTime={record.nextDate}>{formattedDate(record.nextDate)}</time></span>}</div>
+                </span><div><span>{record.kind === "vaccine" ? "Vacuna" : "Desparasitación"}</span><strong>{record.name}</strong><time dateTime={record.date}>{formattedDate(record.date)}</time><ValidityBadge record={record} today={today}/></div>
                 {data?.canEdit && <button className="icon-button" aria-label={"Editar " + record.name + " del " + formattedDate(record.date)} onClick={() => open({ type: "application", dog: editor.dog, record })}><Pencil size={17}/></button>}</li>
               ))}
             </ul>

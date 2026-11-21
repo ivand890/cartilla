@@ -161,3 +161,10 @@ form input, form select { font-weight: 400; }
 .size-breakdown th, .size-breakdown td { border-bottom: 1px solid var(--line); padding: 7px 2px; text-align: center; }
 .size-breakdown th:first-child { text-align: left; }
 .size-breakdown tbody th { font-weight: 500; }
+
+.validity-info { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin-block: 3px 5px; }
+.validity-info .validity-badge { display: inline-block; border-radius: 6px; padding: 3px 7px; font-size: .875rem; font-weight: 650; }
+.validity-info .current { color: #225b3e; background: #e5f1e5; }
+.validity-info .soon { color: #8c4311; background: #fff0dc; }
+.validity-info .expired { color: #932d32; background: #fce6e6; }
+.validity-date { color: var(--muted); font-size: .875rem; }
