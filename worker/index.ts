@@ -7,9 +7,11 @@ import { applications, dogs } from "../db/schema";
 import { sizes } from "../lib/cartilla";
 import { calculateExpiry, validityPeriods } from "../lib/vigencia";
 
-const id = z.string().uuid();
+// z.guid() acepta cualquier hex 8-4-4-4-12, como .uuid() en Zod 3. z.uuid() de Zod 4
+// exige versión y variante RFC 9562 y rechazaría IDs importados con otro formato.
+const id = z.guid();
 const name = z.string().trim().min(1).max(100);
-const date = z.string().date();
+const date = z.iso.date();
 const dogInput = z.object({ name, size: z.enum(sizes) });
 const applicationInput = z.object({
   dogId: id,
@@ -30,10 +32,10 @@ const mutation = z.discriminatedUnion("action", [
   if (!("date" in data)) return;
   const { validity, nextDate, date } = data;
   if (validity && !calculateExpiry(date, validity)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["validity"], message: "Revisa la fecha de aplicación y su vigencia." });
+    ctx.addIssue({ code: "custom", path: ["validity"], message: "Revisa la fecha de aplicación y su vigencia." });
   } else if (!validity && nextDate && nextDate <= date) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["nextDate"],
       message: "El vencimiento debe ser posterior a la fecha de aplicación.",
     });
