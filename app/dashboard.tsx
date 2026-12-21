@@ -1,25 +1,44 @@
 import { useAuth } from "@clerk/react";
-
-import { ClipboardList, Dog as DogIcon, ListChecks, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, Users, X } from "lucide-react";
+import { ClipboardList, Clock, Dog as DogIcon, ListChecks, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { searchKey, sizes, type Application, type Cartilla, type Dog } from "../lib/cartilla";
-import { vaccines } from "../lib/pendientes";
-import { calculateExpiry, expiryStatus, todayInMexico, validityLabel, validityPeriods, type ValidityPeriod } from "../lib/vigencia";
+import { getPendingCare, hasExpiry, latestApplications, type ExpiryFilter } from "../lib/pendientes";
+import { expiryWarningDays, todayInMexico } from "../lib/vigencia";
 import AccessPanel from "./access";
+import { alreadyRegistered, ApplicationFields, DogPicker, type ApplicationPreset } from "./application-form";
 import PendingCare from "./pending-care";
+import { DogProfile, formattedDate, ListSkeleton, Modal, Toast, ValidityBadge } from "./ui";
 
+// fromHistory indica que al cerrar o guardar se regresa al historial del perrito.
 type Editor =
-  | { type: "dog"; dog?: Dog }
-  | { type: "application"; dog: Dog; record?: Application }
+  | { type: "dog"; dog?: Dog; fromHistory?: boolean }
+  | { type: "application"; dog: Dog; record?: Application; preset?: ApplicationPreset; fromHistory?: boolean }
   | { type: "group" }
-  | { type: "history"; dog: Dog };
+  | { type: "history"; dogId: string };
 
-const dateFormat = new Intl.DateTimeFormat("es-MX", {
-  day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
-});
+const views = [
+  { id: "cartilla", label: "Cartilla", icon: PawPrint },
+  { id: "pendientes", label: "Pendientes", icon: ClipboardList },
+  { id: "accesos", label: "Accesos", icon: Users },
+] as const;
+type View = (typeof views)[number]["id"];
 
-function formattedDate(date: string) {
-  return dateFormat.format(new Date(date + "T00:00:00Z"));
+function currentView(): View {
+  return views.find(view => view.id === location.hash.slice(1))?.id ?? "cartilla";
+}
+
+// La vista vive en la dirección: el botón Atrás del teléfono regresa a la anterior y recargar no la pierde.
+function useView() {
+  const [view, setView] = useState(currentView);
+  useEffect(() => {
+    function onHashChange() {
+      setView(currentView());
+      scrollTo(0, 0);
+    }
+    addEventListener("hashchange", onHashChange);
+    return () => removeEventListener("hashchange", onHashChange);
+  }, []);
+  return view;
 }
 
 async function getCartilla(token: string): Promise<Cartilla> {
@@ -29,137 +48,12 @@ async function getCartilla(token: string): Promise<Cartilla> {
   return response.json();
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog ref={ref} aria-labelledby="modal-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
-      <div className="modal-heading">
-        <h2 id="modal-title">{title}</h2>
-        <button className="icon-button" type="button" aria-label="Cerrar" onClick={onClose}><X size={21}/></button>
-      </div>
-      {children}
-    </dialog>
-  );
-}
-
-const statusLabels = { current: "Vigente", soon: "Por vencer", expired: "Vencida" } as const;
-
-function ValidityBadge({ record, today }: { record: Application; today: string }) {
-  if (record.date > today || !record.nextDate) {
-    return <span className="validity-info"><span className="missing">{record.date > today ? "Aplicación futura" : "Sin vigencia registrada"}</span></span>;
-  }
-  const status = expiryStatus(record.nextDate, today);
-
-  return (
-    <span className="validity-info">
-      <span className={`validity-badge ${status}`}>{statusLabels[status]}</span>
-      <span className="validity-date">{status === "expired" ? "Venció el" : "Vence el"} <time dateTime={record.nextDate}>{formattedDate(record.nextDate)}</time></span>
-    </span>
-  );
-}
-
 function ApplicationEntry({ record, today }: { record: Application; today: string }) {
   return (
     <div className="entry">
-      <strong>{record.name}</strong>
-      <time dateTime={record.date}>{formattedDate(record.date)}</time>
+      <span className="entry-name"><strong>{record.name}</strong> <time dateTime={record.date}>{formattedDate(record.date)}</time></span>
       <ValidityBadge record={record} today={today}/>
     </div>
-  );
-}
-
-type ApplicationDraft = { kind: string; name: string; date: string };
-
-function ApplicationFields({ record, children }: { record?: Application; children?: (draft: ApplicationDraft) => ReactNode }) {
-  const [kind, setKind] = useState(record?.kind ?? "vaccine");
-  const [name, setName] = useState(record?.name ?? "");
-  const [date, setDate] = useState(record?.date ?? "");
-  const legacyExpiry = record?.validity ? null : record?.nextDate;
-  const [validity, setValidity] = useState<ValidityPeriod | "legacy" | "">(record?.validity ?? (legacyExpiry ? "legacy" : ""));
-  const expiry = validity === "legacy" ? legacyExpiry : validity ? calculateExpiry(date, validity) : null;
-  return (
-    <>
-      <label>Tipo <select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="vaccine">Vacuna</option><option value="dewormer">Desparasitación</option></select></label>
-      <div className="application-name">
-        <label>{kind === "vaccine" ? "Nombre de la vacuna" : "Nombre del desparasitante"} <input name="name" required maxLength={100} value={name} onChange={event => setName(event.target.value)}/></label>
-        {kind === "vaccine" && <div className="vaccine-choices" aria-label="Vacunas frecuentes">
-          {vaccines.map(vaccine => <button type="button" className="secondary" key={vaccine} onClick={() => setName(vaccine)} aria-pressed={name === vaccine}>{vaccine}</button>)}
-        </div>}
-      </div>
-      <label>Fecha de aplicación <input name="date" type="date" required value={date} onChange={event => setDate(event.target.value)}/></label>
-      <label>
-        <span>Vigencia <span className="optional">· Opcional</span></span>
-        <select name="validity" value={validity} onChange={event => setValidity(event.target.value as typeof validity)}>
-          <option value="">Sin vigencia registrada</option>
-          {legacyExpiry && <option value="legacy">Conservar vencimiento registrado</option>}
-          <optgroup label="Meses">
-            {validityPeriods.filter(period => period.endsWith("m")).map(period => <option key={period} value={period}>{validityLabel(period)}</option>)}
-          </optgroup>
-          <optgroup label="Años">
-            {validityPeriods.filter(period => period.endsWith("y")).map(period => <option key={period} value={period}>{validityLabel(period)}</option>)}
-          </optgroup>
-        </select>
-        {expiry && <span className="optional">Vencimiento <time dateTime={expiry}>{formattedDate(expiry)}</time></span>}
-      </label>
-      {children?.({ kind, name, date })}
-    </>
-  );
-}
-
-function alreadyRegistered(dog: Dog, { kind, name, date }: ApplicationDraft) {
-  const key = searchKey(name);
-  return Boolean(key && date) && dog.applications.some(item => item.kind === kind && item.date === date && searchKey(item.name) === key);
-}
-
-function DogPicker({ dogs, draft, selected, onChange }: {
-  dogs: Dog[]; draft: ApplicationDraft; selected: Set<string>; onChange: (next: Set<string>) => void;
-}) {
-  const [query, setQuery] = useState("");
-  const [size, setSize] = useState("");
-  const visible = dogs.filter(dog => (!size || dog.size === size) && searchKey(dog.name).includes(searchKey(query)));
-  const available = visible.filter(dog => !alreadyRegistered(dog, draft));
-  const count = dogs.filter(dog => selected.has(dog.id) && !alreadyRegistered(dog, draft)).length;
-  function toggle(id: string, checked: boolean) {
-    const next = new Set(selected);
-    if (checked) next.add(id); else next.delete(id);
-    onChange(next);
-  }
-  function setVisible(checked: boolean) {
-    const next = new Set(selected);
-    for (const dog of available) if (checked) next.add(dog.id); else next.delete(dog.id);
-    onChange(next);
-  }
-  return (
-    <fieldset className="dog-picker">
-      <legend>Perritos <span className="optional">· {count} {count === 1 ? "seleccionado" : "seleccionados"}</span></legend>
-      <div className="picker-tools">
-        <label className="search"><Search size={17}/><span className="sr-only">Buscar perrito</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar por nombre"/></label>
-        <label className="select-wrap"><span className="sr-only">Filtrar por tamaño</span><select value={size} onChange={event => setSize(event.target.value)}><option value="">Todos los tamaños</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
-      </div>
-      <div className="picker-bulk">
-        <button type="button" className="text-button" disabled={!available.length} onClick={() => setVisible(true)}>{visible.length === dogs.length ? "Marcar todos" : available.length === 1 ? "Marcar 1 visible" : `Marcar ${available.length} visibles`}</button>
-        <button type="button" className="text-button" disabled={!available.some(dog => selected.has(dog.id))} onClick={() => setVisible(false)}>Desmarcar</button>
-      </div>
-      {visible.length ? (
-        <ul className="picker-list">
-          {visible.map(dog => {
-            const done = alreadyRegistered(dog, draft);
-            return (
-              <li key={dog.id}>
-                <label className={done ? "done" : undefined}>
-                  <input type="checkbox" checked={!done && selected.has(dog.id)} disabled={done} onChange={event => toggle(dog.id, event.target.checked)}/>
-                  <span className="picker-name">{dog.name}</span>
-                  <span className="optional">{done ? "Ya registrada" : dog.size}</span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-      ) : <p className="missing">No hay perritos que coincidan.</p>}
-    </fieldset>
   );
 }
 
@@ -173,8 +67,9 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   const [data, setData] = useState<Cartilla | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<"registry" | "pending" | "access">("registry");
+  const requestedView = useView();
   const [size, setSize] = useState("");
+  const [expiry, setExpiry] = useState<ExpiryFilter | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setSaving] = useState(false);
   const mutationId = useRef<string | null>(null);
@@ -183,13 +78,18 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  const trigger = useRef<Element | null>(null);
 
   async function refresh() {
     try {
       setLoadError("");
       setData(await getCartilla(await sessionToken()));
+      return true;
     } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : "No se pudo cargar la cartilla.");
+      // fetch lanza TypeError sin conexión, con un mensaje técnico en inglés.
+      setLoadError(cause instanceof Error && !(cause instanceof TypeError) ? cause.message : "No se pudo cargar la cartilla. Revisa tu conexión.");
+      return false;
     }
   }
   useEffect(() => { void refresh(); }, []);
@@ -204,13 +104,34 @@ export default function Dashboard({ account }: { account: ReactNode }) {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
+  // Al cerrar, el foco vuelve al botón que abrió el diálogo o al contenido si ese botón ya no existe.
+  useEffect(() => {
+    if (editor || !trigger.current) return;
+    const target = trigger.current.isConnected ? trigger.current : mainRef.current;
+    if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+    trigger.current = null;
+  }, [editor]);
+
   function open(next: Editor | null) {
+    if (!editor && next) trigger.current = document.activeElement;
+    if (next) setNotice("");
     setEditor(next);
     mutationId.current = null;
     entryIds.current = new Map();
     setSelectedDogs(new Set(next?.type === "application" && !next.record ? [next.dog.id] : []));
     setError("");
     setConfirmRemove(false);
+  }
+
+  function openHistory(dog: Dog) {
+    open({ type: "history", dogId: dog.id });
+  }
+
+  function closeEditor() {
+    if (saving) return;
+    setNotice("");
+    if (editor && "fromHistory" in editor && editor.fromHistory && editor.dog) openHistory(editor.dog);
+    else open(null);
   }
 
   async function mutate(payload: object, message: string) {
@@ -227,6 +148,11 @@ export default function Dashboard({ account }: { account: ReactNode }) {
         const failure = await response.json().catch(() => null);
         const message = failure && typeof failure === "object" && "error" in failure ? failure.error : null;
         setError(typeof message === "string" ? message : "No se pudo guardar el cambio. Inténtalo de nuevo.");
+        return;
+      }
+      if (editor && "fromHistory" in editor && editor.fromHistory && editor.dog && await refresh()) {
+        openHistory(editor.dog);
+        setNotice(message);
         return;
       }
       open(null);
@@ -277,83 +203,93 @@ export default function Dashboard({ account }: { account: ReactNode }) {
 
   const dogs = data?.dogs ?? [];
   const today = todayInMexico();
-  const showPending = data?.canEdit && view === "pending";
-  const showAccess = data?.canEdit && view === "access";
-  const visible = dogs.filter((dog) => (!size || dog.size === size) && searchKey(dog.name).includes(searchKey(query)));
+  const view = data?.canEdit ? requestedView : "cartilla";
+  const pending = getPendingCare(dogs, today);
+  const visible = dogs.filter(dog => (!size || dog.size === size) && (!expiry || hasExpiry(dog, expiry, today)) && searchKey(dog.name).includes(searchKey(query)));
+  const filtering = Boolean(size || expiry || query.trim());
+  const historyDog = editor?.type === "history" ? dogs.find(dog => dog.id === editor.dogId) : undefined;
   const metrics = [
-    { label: "Perritos registrados", value: dogs.length, icon: DogIcon, color: "green" },
-    { label: "Con vacunas registradas", value: dogs.filter(dog => dog.applications.some(item => item.kind === "vaccine")).length, icon: Syringe, color: "purple" },
-    { label: "Con desparasitación registrada", value: dogs.filter(dog => dog.applications.some(item => item.kind === "dewormer")).length, icon: Shield, color: "yellow" },
-  ];
+    { label: "Perritos registrados", value: dogs.length, icon: DogIcon, color: "green", filter: null },
+    { label: "Con algo vencido", value: dogs.filter(dog => hasExpiry(dog, "expired", today)).length, icon: TriangleAlert, color: "red", filter: "expired" },
+    { label: `Vencen en ${expiryWarningDays} días`, value: dogs.filter(dog => hasExpiry(dog, "soon", today)).length, icon: Clock, color: "orange", filter: "soon" },
+  ] as const;
+
+  useEffect(() => {
+    document.title = view === "cartilla" ? "Cartilla" : `${views.find(item => item.id === view)?.label} · Cartilla`;
+  }, [view]);
+
+  function clearFilters() {
+    setQuery("");
+    setSize("");
+    setExpiry(null);
+  }
 
   return (
     <>
       <header className="site-header">
         <div className="shell header-inner">
           <span className="brand"><span className="brand-mark"><PawPrint size={21}/></span> Cartilla</span>
-          <div className="account">{data && <span className="role"><Shield size={15}/>{data.canEdit ? "Propietario" : "Solo lectura"}</span>}{account}</div>
+          {data?.canEdit && <nav className="views" aria-label="Vistas de la cartilla">
+            {views.map(({ id, label, icon: Icon }) => (
+              <a key={id} href={"#" + id} aria-current={view === id ? "page" : undefined}>
+                <Icon size={19}/> <span>{label}</span>
+                {id === "pendientes" && pending.entries.length > 0 && <span className="count">{pending.entries.length}<span className="sr-only"> perritos</span></span>}
+              </a>
+            ))}
+          </nav>}
+          <div className="account">{data && !data.canEdit && <span className="role">Solo lectura</span>}{account}</div>
         </div>
       </header>
-      <main className="shell">
-        <section className="hero" aria-labelledby="main-title">
-          <div className="hero-art" aria-hidden="true"><div className="hero-orbit"/><PawPrint strokeWidth={0.9}/><span className="sparkle sparkle-one">✦</span><span className="sparkle sparkle-two">✧</span></div>
-          <div className="hero-content">
+      <main className={data?.canEdit ? "shell with-views" : "shell"} ref={mainRef} tabIndex={-1}>
+        {loadError && <div className="state load-error" role="alert"><p>{loadError}</p><button className="secondary" onClick={refresh}>Reintentar</button></div>}
+        {!data ? !loadError && <ListSkeleton label="Cargando cartilla…"/> : view === "accesos" ? <AccessPanel sessionToken={sessionToken} notify={setNotice}/> : view === "pendientes" ? <PendingCare summary={pending} hasDogs={dogs.length > 0} onRegister={(dog, preset) => open({ type: "application", dog, preset })}/> : <>
+          <section className="hero" aria-labelledby="main-title">
+            <PawPrint className="hero-art" aria-hidden="true" strokeWidth={1}/>
             <h1 id="main-title">Salud del refugio</h1>
-            <p>Vacunas y desparasitaciones de todos tus perritos en una sola vista.</p>
-          </div>
-        </section>
-
-        {data?.canEdit && <nav className="views" aria-label="Vistas de la cartilla">
-          <button type="button" aria-pressed={view === "registry"} onClick={() => setView("registry")}><PawPrint size={18}/> Cartilla</button>
-          <button type="button" aria-pressed={view === "pending"} onClick={() => setView("pending")}><ClipboardList size={18}/> Pendientes</button>
-          <button type="button" aria-pressed={view === "access"} onClick={() => setView("access")}><Users size={18}/> Accesos</button>
-        </nav>}
-
-        <div aria-live="polite" role="status" className={notice ? "notice" : "sr-only"}>{notice}</div>
-        {loadError && <div className="state" role="alert"><p>{loadError}</p><button className="secondary" onClick={refresh}>Reintentar</button></div>}
-        {showAccess ? <AccessPanel sessionToken={sessionToken}/> : showPending ? <PendingCare dogs={dogs} today={today} onRegister={dog => open({ type: "application", dog })}/> : <>
-          <section className="metrics" aria-label="Resumen del refugio">
-            {metrics.map(({ label, value, icon: Icon, color }) => (
-              <div className="metric" key={label}>
-                <span className={"metric-icon " + color}><Icon size={23}/></span>
-                <div><strong>{data ? value : "—"}</strong><span>{label}</span></div>
-              </div>
-            ))}
+            <p>Vacunas y desparasitaciones de todos tus perritos.</p>
           </section>
+
+          {dogs.length > 0 && <div className="metrics" role="group" aria-label="Resumen del refugio. Elige uno para filtrar la lista">
+            {metrics.map(({ label, value, icon: Icon, color, filter }) => (
+              <button type="button" className="metric" key={label} aria-pressed={expiry === filter} onClick={() => setExpiry(filter)}>
+                <span className={"metric-icon " + color}><Icon size={22}/></span>
+                <span className="metric-text"><strong>{value}</strong> <span>{label}</span></span>
+              </button>
+            ))}
+          </div>}
 
           <section className="registry" aria-labelledby="registry-title">
             <div className="registry-header">
               <h2 id="registry-title">Perritos del refugio</h2>
-              {data?.canEdit && <div className="registry-actions">
+              {data.canEdit && dogs.length > 0 && <div className="registry-actions">
                 {dogs.length > 1 && <button className="secondary" onClick={() => open({ type: "group" })}><ListChecks size={19}/> Registro en grupo</button>}
                 <button className="primary" onClick={() => open({ type: "dog" })}><Plus size={19}/> Agregar perrito</button>
               </div>}
             </div>
-            {!loadError && !data && <div className="state" role="status">Cargando cartilla…</div>}
-            {data && dogs.length > 0 && (
+            {dogs.length > 0 && (
               <>
                 <div className="filters">
-                  <label className="search"><Search size={19}/><span className="sr-only">Buscar por nombre</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar por nombre"/></label>
-                  <label className="select-wrap"><span className="sr-only">Filtrar por tamaño</span><select value={size} onChange={event => setSize(event.target.value)}><option value="">Todos los tamaños</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
+                  <label className="search"><Search size={19}/><span className="sr-only">Buscar por nombre</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar perrito"/></label>
+                  <label className="select-wrap"><span className="sr-only">Filtrar por tamaño</span><select value={size} onChange={event => setSize(event.target.value)}><option value="">Tamaño: todos</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
+                  <p className="results" role="status">{filtering && `${visible.length} de ${dogs.length} perritos`}</p>
+                  {filtering && visible.length > 0 && <button type="button" className="text-button" onClick={clearFilters}>Quitar filtros</button>}
                 </div>
-                {visible.length === 0 ? <div className="state">No hay perritos que coincidan con la búsqueda.</div> : (
+                {visible.length === 0 ? <div className="state"><p>No hay perritos que coincidan con los filtros.</p><button type="button" className="secondary" onClick={clearFilters}>Quitar filtros</button></div> : (
                   <div className="dog-list">
                     {visible.map(dog => {
-                      const dewormer = dog.applications.find(item => item.kind === "dewormer");
-                      const vaccines = [...new Map(dog.applications.filter(item => item.kind === "vaccine").reverse().map(item => [searchKey(item.name), item])).values()]
-                        .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, "es-MX"));
+                      const { dewormer, vaccines } = latestApplications(dog);
                       return (
                         <article className="dog-row" key={dog.id} aria-label={dog.name}>
-                          <div className="dog-profile"><span className="dog-avatar"><PawPrint size={23}/></span><div><h3>{dog.name}</h3><span>{dog.size}</span></div></div>
+                          <DogProfile name={dog.name} size={dog.size}/>
                           <div className="cell"><span className="cell-label"><Shield size={15}/> Última desparasitación</span>
                             {dewormer ? <ApplicationEntry record={dewormer} today={today}/> : <span className="missing">Sin registro</span>}
                           </div>
-                          <div className="cell"><span className="cell-label"><Syringe size={15}/> Vacunas registradas</span>
+                          <div className="cell"><span className="cell-label"><Syringe size={15}/> Vacunas</span>
                             {vaccines.length ? vaccines.map(item => <ApplicationEntry key={item.id} record={item} today={today}/>) : <span className="missing">Sin registro</span>}
                           </div>
                           <div className="row-actions">
-                            {data.canEdit && <button className="secondary" onClick={() => open({ type: "application", dog })}><Plus size={17}/> Registrar aplicación</button>}
-                            <button className="text-button" onClick={() => open({ type: "history", dog })}>Ver historial</button>
+                            {data.canEdit && <button className="secondary" onClick={() => open({ type: "application", dog })}><Plus size={17}/> <span>Registrar aplicación<span className="sr-only"> de {dog.name}</span></span></button>}
+                            <button className="text-button" onClick={() => openHistory(dog)}><span>Ver historial<span className="sr-only"> de {dog.name}</span></span></button>
                           </div>
                         </article>
                       );
@@ -362,63 +298,81 @@ export default function Dashboard({ account }: { account: ReactNode }) {
                 )}
               </>
             )}
-            {data && dogs.length === 0 && (
+            {dogs.length === 0 && (
               <div className="state empty">
                 <span className="empty-icon"><ClipboardList size={27}/></span>
                 <h3>Aún no hay perritos registrados</h3>
-                {data.canEdit && <p>Agrega el primer perrito para empezar a registrar sus aplicaciones.</p>}
+                {data.canEdit && <><p>Agrega el primero para empezar a registrar sus vacunas y desparasitaciones.</p>
+                <button className="primary" onClick={() => open({ type: "dog" })}><Plus size={19}/> Agregar perrito</button></>}
               </div>
             )}
           </section>
         </>}
       </main>
+      <Toast message={editor ? "" : notice} onDismiss={() => setNotice("")}/>
       {editor?.type === "dog" && (
-        <Modal title={editor.dog ? "Editar ficha" : "Agregar perrito"} onClose={() => !saving && open(null)}>
+        <Modal title={editor.dog ? "Editar ficha" : "Agregar perrito"} onClose={closeEditor}>
           <form onSubmit={event => saveDog(event, editor.dog)}>
-            <label>Nombre <input name="name" required maxLength={100} defaultValue={editor.dog?.name} placeholder="Nombre del perrito"/></label>
+            <label>Nombre <input name="name" required maxLength={100} autoComplete="off" autoCapitalize="words" data-autofocus defaultValue={editor.dog?.name}/></label>
             <label>Tamaño <select name="size" required defaultValue={editor.dog?.size ?? ""}><option value="" disabled>Selecciona su tamaño</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
-            {error && <p className="error" role="alert">{error}</p>}
-            <div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={() => open(null)}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Guardando…" : "Guardar ficha"}</button></div>
+            <div className="modal-footer">
+              {error && <p className="error" role="alert">{error}</p>}
+              <div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={closeEditor}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Guardando…" : "Guardar ficha"}</button></div>
+            </div>
           </form>
         </Modal>
       )}
       {(editor?.type === "application" || editor?.type === "group") && (
-        <Modal title={editor.type === "group" ? "Registro en grupo" : editor.record ? "Editar aplicación" : "Registrar aplicación"} onClose={() => !saving && open(null)}>
-          <p className="modal-note">{editor.type === "group" ? "Registra la misma aplicación en varios perritos a la vez." : editor.dog.name}</p>
+        <Modal title={editor.type === "group" ? "Registro en grupo" : editor.record ? "Editar aplicación" : "Registrar aplicación"}
+          note={editor.type === "group" ? "Registra la misma aplicación en varios perritos a la vez." : editor.dog.name} onClose={closeEditor}>
           <form onSubmit={event => saveApplication(event, editor.type === "application" ? editor.record : undefined)}>
-            <ApplicationFields record={editor.type === "application" ? editor.record : undefined}>
-              {draft => editor.type === "group" ? <DogPicker dogs={dogs} draft={draft} selected={selectedDogs} onChange={setSelectedDogs}/> : !editor.record && dogs.length > 1 && (
-                <details className="more-dogs">
-                  <summary>Aplicar también a otros perritos{selectedDogs.size > 1 && <span className="optional"> · {selectedDogs.size - 1} más</span>}</summary>
-                  <DogPicker dogs={[editor.dog, ...dogs.filter(dog => dog.id !== editor.dog.id)]} draft={draft} selected={selectedDogs} onChange={setSelectedDogs}/>
-                </details>
-              )}
+            <ApplicationFields dogs={dogs} today={today} record={editor.type === "application" ? editor.record : undefined} preset={editor.type === "application" ? editor.preset : undefined}>
+              {draft => {
+                const record = editor.type === "application" ? editor.record : undefined;
+                const targets = dogs.filter(dog => selectedDogs.has(dog.id) && !alreadyRegistered(dog, draft)).length;
+                return <>
+                  {editor.type === "group" ? <DogPicker dogs={dogs} draft={draft} selected={selectedDogs} onChange={setSelectedDogs}/> : !record && dogs.length > 1 && (
+                    <details className="more-dogs">
+                      <summary>Aplicar también a otros perritos{selectedDogs.size > 1 && <span className="optional"> · {selectedDogs.size - 1} más</span>}</summary>
+                      <DogPicker dogs={[editor.dog, ...dogs.filter(dog => dog.id !== editor.dog.id)]} draft={draft} selected={selectedDogs} onChange={setSelectedDogs}/>
+                    </details>
+                  )}
+                  <div className="modal-footer">
+                    {error && <p className="error" role="alert">{error}</p>}
+                    {record && confirmRemove ? <>
+                      <p className="confirm-question">¿Eliminar esta aplicación del historial? No se puede deshacer.</p>
+                      <div className="modal-actions">
+                        <button type="button" className="secondary" autoFocus disabled={saving} onClick={() => setConfirmRemove(false)}>Volver</button>
+                        <button type="button" className="danger" disabled={saving} onClick={() => mutate({ action: "removeApplication", id: record.id }, "Aplicación eliminada.")}>{saving ? "Eliminando…" : "Eliminar aplicación"}</button>
+                      </div>
+                    </> : (
+                      <div className="modal-actions">
+                        {record && <button type="button" className="text-button remove" disabled={saving} onClick={() => setConfirmRemove(true)}><Trash2 size={18}/> Eliminar</button>}
+                        <button type="button" className="secondary" disabled={saving} onClick={closeEditor}>Cancelar</button>
+                        <button className="primary" disabled={saving}>{saving ? "Guardando…" : !record && targets > 1 ? `Guardar en ${targets} perritos` : "Guardar aplicación"}</button>
+                      </div>
+                    )}
+                  </div>
+                </>;
+              }}
             </ApplicationFields>
-            {error && <p className="error" role="alert">{error}</p>}
-            {confirmRemove ? <div className="confirm"><p>¿Eliminar esta aplicación del historial?</p><div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={() => setConfirmRemove(false)}>Volver</button><button type="button" className="danger" disabled={saving} onClick={() => editor.type === "application" && mutate({ action: "removeApplication", id: editor.record?.id }, "Aplicación eliminada.")}>Eliminar aplicación</button></div></div> : (
-              <div className="modal-actions">
-                {editor.type === "application" && editor.record && <button type="button" className="text-button remove" aria-label="Eliminar aplicación" disabled={saving} onClick={() => setConfirmRemove(true)}><Trash2 size={19}/></button>}
-                <button type="button" className="secondary" disabled={saving} onClick={() => open(null)}>Cancelar</button>
-                <button className="primary" disabled={saving}>{saving ? "Guardando…" : "Guardar aplicación"}</button>
-              </div>
-            )}
           </form>
         </Modal>
       )}
-      {editor?.type === "history" && (
-        <Modal title={"Historial de " + editor.dog.name} onClose={() => open(null)}>
-          <p className="modal-note">{editor.dog.size}</p>
-          {editor.dog.applications.length ? (
+      {historyDog && (
+        <Modal title={"Historial de " + historyDog.name} note={historyDog.size} dismissOnBackdrop onClose={closeEditor}>
+          <div className={notice ? "notice" : "sr-only"} role="status">{notice}</div>
+          {historyDog.applications.length ? (
             <ul className="history">
-              {editor.dog.applications.map(record => (
+              {historyDog.applications.map(record => (
                 <li key={record.id}><span className={"metric-icon " + (record.kind === "vaccine" ? "purple" : "yellow")}>
                   {record.kind === "vaccine" ? <Syringe size={18}/> : <Shield size={18}/>}
-                </span><div><span>{record.kind === "vaccine" ? "Vacuna" : "Desparasitación"}</span><strong>{record.name}</strong><time dateTime={record.date}>{formattedDate(record.date)}</time><ValidityBadge record={record} today={today}/></div>
-                {data?.canEdit && <button className="icon-button" aria-label={"Editar " + record.name + " del " + formattedDate(record.date)} onClick={() => open({ type: "application", dog: editor.dog, record })}><Pencil size={17}/></button>}</li>
+                </span><div><strong>{record.name}</strong><span>{record.kind === "vaccine" ? "Vacuna" : "Desparasitación"} · <time dateTime={record.date}>{formattedDate(record.date)}</time></span><ValidityBadge record={record} today={today}/></div>
+                {data?.canEdit && <button className="icon-button" aria-label={"Editar " + record.name + " del " + formattedDate(record.date)} onClick={() => open({ type: "application", dog: historyDog, record, fromHistory: true })}><Pencil size={17}/></button>}</li>
               ))}
             </ul>
           ) : <p className="missing">Sin aplicaciones registradas.</p>}
-          {data?.canEdit && <div className="modal-actions history-actions"><button className="secondary" onClick={() => open({ type: "dog", dog: editor.dog })}><Pencil size={16}/> Editar ficha</button><button className="primary" onClick={() => open({ type: "application", dog: editor.dog })}><Plus size={18}/> Registrar aplicación</button></div>}
+          {data?.canEdit && <div className="modal-footer"><div className="modal-actions"><button className="secondary" onClick={() => open({ type: "dog", dog: historyDog, fromHistory: true })}><Pencil size={16}/> Editar ficha</button><button className="primary" onClick={() => open({ type: "application", dog: historyDog, fromHistory: true })}><Plus size={18}/> Registrar aplicación</button></div></div>}
         </Modal>
       )}
     </>

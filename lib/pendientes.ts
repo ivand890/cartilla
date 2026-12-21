@@ -16,6 +16,30 @@ function vaccineType(name: string) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+// Lo último de cada tipo, que es lo que cuenta para la vigencia. Los nombres
+// equivalentes, como Rabia y Antirrábica, se tratan como la misma vacuna.
+export function latestApplications(dog: Dog) {
+  const vaccinesByName = new Map<string, Application>();
+  let dewormer: Application | undefined;
+  for (const record of dog.applications) {
+    if (record.kind === "dewormer") dewormer = newest(dewormer, record);
+    if (record.kind !== "vaccine") continue;
+    const key = searchKey(vaccineType(record.name) ?? record.name);
+    vaccinesByName.set(key, newest(vaccinesByName.get(key), record));
+  }
+  return {
+    dewormer,
+    vaccines: [...vaccinesByName.values()].sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, "es-MX")),
+  };
+}
+
+export type ExpiryFilter = "expired" | "soon";
+
+export function hasExpiry(dog: Dog, status: ExpiryFilter, today: string) {
+  const { dewormer, vaccines } = latestApplications(dog);
+  return [dewormer, ...vaccines].some(record => record && record.date <= today && record.nextDate && expiryStatus(record.nextDate, today) === status);
+}
+
 function newest(previous: Application | undefined, candidate: Application) {
   if (!previous || candidate.date > previous.date) return candidate;
   if (candidate.date === previous.date && (candidate.nextDate ?? "") > (previous.nextDate ?? "")) return candidate;
@@ -25,6 +49,8 @@ function newest(previous: Application | undefined, candidate: Application) {
 function needsCare(record: Application | undefined, today: string) {
   return !record || Boolean(record.nextDate && expiryStatus(record.nextDate, today) === "expired");
 }
+
+export type PendingCareSummary = ReturnType<typeof getPendingCare>;
 
 export function getPendingCare(dogs: Dog[], today: string) {
   const entries = dogs.map(dog => {

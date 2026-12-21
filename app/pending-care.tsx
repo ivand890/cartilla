@@ -1,17 +1,17 @@
-"use client";
-
-import { Check, PawPrint, Plus, Shield, Syringe } from "lucide-react";
+import { Check, Plus, Shield, Syringe } from "lucide-react";
 import { sizes, type Dog } from "../lib/cartilla";
-import { getPendingCare } from "../lib/pendientes";
+import type { PendingCareSummary } from "../lib/pendientes";
+import type { ApplicationPreset } from "./application-form";
+import { DogProfile } from "./ui";
 
-export default function PendingCare({ dogs, today, onRegister }: { dogs: Dog[]; today: string; onRegister: (dog: Dog) => void }) {
-  const summary = getPendingCare(dogs, today);
-
+export default function PendingCare({ summary, hasDogs, onRegister }: {
+  summary: PendingCareSummary; hasDogs: boolean; onRegister: (dog: Dog, preset: ApplicationPreset) => void;
+}) {
   return (
     <section className="registry pending-care" aria-labelledby="pending-title">
       <div className="pending-heading">
-        <h2 id="pending-title">Pendientes del refugio</h2>
-        <p>Se cuenta una aplicación pendiente si falta su registro o si ya venció.</p>
+        <h1 id="pending-title">Pendientes del refugio</h1>
+        <p>Una aplicación está pendiente si falta su registro o si ya venció.</p>
       </div>
 
       <div className="pending-totals">
@@ -19,7 +19,7 @@ export default function PendingCare({ dogs, today, onRegister }: { dogs: Dog[]; 
           <div className="pending-card-heading">
             <span className="metric-icon yellow"><Shield size={21}/></span>
             <div>
-              <h3 id="dewormers-title">Desparasitación</h3>
+              <h2 id="dewormers-title">Desparasitación</h2>
               <p><strong>{summary.dewormers}</strong> {summary.dewormers === 1 ? "perrito pendiente" : "perritos pendientes"}</p>
             </div>
           </div>
@@ -31,7 +31,7 @@ export default function PendingCare({ dogs, today, onRegister }: { dogs: Dog[]; 
           <div className="pending-card-heading">
             <span className="metric-icon purple"><Syringe size={21}/></span>
             <div>
-              <h3 id="vaccines-title">Vacunas</h3>
+              <h2 id="vaccines-title">Vacunas</h2>
               <p><strong>{summary.vaccineDoses}</strong> {summary.vaccineDoses === 1 ? "dosis pendiente" : "dosis pendientes"} para {summary.vaccineDogs} {summary.vaccineDogs === 1 ? "perrito" : "perritos"}</p>
             </div>
           </div>
@@ -50,27 +50,23 @@ export default function PendingCare({ dogs, today, onRegister }: { dogs: Dog[]; 
         </section>
       </div>
 
-      <h3 className="pending-list-title">Perritos con pendientes <span>{summary.entries.length}</span></h3>
+      <h2 className="pending-list-title">Perritos con pendientes <span className="count">{summary.entries.length}</span></h2>
+      {summary.entries.length > 0 && <p className="pending-help">Toca un pendiente para registrarlo.</p>}
       {summary.entries.length ? (
         <div className="dog-list">
           {summary.entries.map(({ dog, dewormer, vaccines }) => (
             <article className="dog-row pending-row" key={dog.id} aria-label={dog.name}>
-              <div className="dog-profile"><span className="dog-avatar"><PawPrint size={21}/></span><div><h3>{dog.name}</h3><span>{dog.size}</span></div></div>
-              <div className="cell">
-                <span className="cell-label"><Shield size={15}/> Desparasitación</span>
-                {dewormer ? <span className="pending-tag yellow">Pendiente</span> : <span className="missing">Al día según cartilla</span>}
-              </div>
-              <div className="cell">
-                <span className="cell-label"><Syringe size={15}/> Vacunas pendientes</span>
-                {vaccines.length ? <ul className="pending-tags">{vaccines.map(vaccine => <li className="pending-tag purple" key={vaccine}>{vaccine}</li>)}</ul> : <span className="missing">Al día según cartilla</span>}
-              </div>
-              <div className="row-actions"><button className="secondary" onClick={() => onRegister(dog)}><Plus size={17}/> Registrar aplicación</button></div>
+              <DogProfile name={dog.name} size={dog.size}/>
+              <ul className="pending-tags" aria-label={"Pendientes de " + dog.name}>
+                {dewormer && <li><button className="pending-tag yellow" onClick={() => onRegister(dog, { kind: "dewormer", name: "" })}><Plus size={16}/> Desparasitación</button></li>}
+                {vaccines.map(vaccine => <li key={vaccine}><button className="pending-tag purple" onClick={() => onRegister(dog, { kind: "vaccine", name: vaccine })}><Plus size={16}/> {vaccine}</button></li>)}
+              </ul>
             </article>
           ))}
         </div>
       ) : (
         <div className="state"><span className="empty-icon"><Check size={24}/></span>
-          <p>{dogs.length ? "No hay aplicaciones pendientes según la cartilla." : "Agrega perritos a la cartilla para ver sus pendientes."}</p>
+          <p>{hasDogs ? "No hay aplicaciones pendientes según la cartilla." : "Agrega perritos a la cartilla para ver sus pendientes."}</p>
         </div>
       )}
     </section>
