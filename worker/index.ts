@@ -6,6 +6,7 @@ import { z } from "zod";
 import { applications, dogs } from "../db/schema";
 import { sizes } from "../lib/cartilla";
 import { calculateExpiry, validityPeriods } from "../lib/vigencia";
+import { AccessError, invite, listAccess, resolveAccess, revokeInvitation, revokeMember, type AccessConfig, type Clerk } from "./access";
 
 // z.guid() acepta cualquier hex 8-4-4-4-12, como .uuid() en Zod 3. z.uuid() de Zod 4
 // exige versión y variante RFC 9562 y rechazaría IDs importados con otro formato.
@@ -48,6 +49,12 @@ const mutation = z.discriminatedUnion("action", [
   }
 });
 
+const accessMutation = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("invite"), email: z.string().trim().toLowerCase().pipe(z.email().max(254)) }),
+  z.object({ action: z.literal("revokeInvitation"), id }),
+  z.object({ action: z.literal("revokeMember"), userId: z.string().regex(/^user_[A-Za-z0-9]+$/) }),
+]);
+
 function validityFields({ validity, nextDate, date }: Pick<z.infer<typeof applicationInput>, "validity" | "nextDate" | "date">) {
   if (validity) return { validity, nextDate: calculateExpiry(date, validity) };
   if (validity === null) return { validity, nextDate: nextDate ?? null };
@@ -73,7 +80,7 @@ export default {
       return reply({ error: "Falta configurar el acceso." }, 503);
     }
     if (url.pathname === "/api/config") return reply({ publishableKey: env.CLERK_PUBLISHABLE_KEY });
-    if (url.pathname !== "/api/cartilla") return reply({ error: "Ruta desconocida." }, 404);
+    if (url.pathname !== "/api/cartilla" && url.pathname !== "/api/accesos") return reply({ error: "Ruta desconocida." }, 404);
     if (!request.headers.get("Authorization")?.startsWith("Bearer ")) {
       return reply({ error: "Inicia sesión." }, 401);
     }
@@ -87,9 +94,26 @@ export default {
     });
     const userId = state.toAuth()?.userId;
     if (!userId) return reply({ error: "Sesión inválida." }, 401);
-    const canEdit = userId === env.OWNER_ID.trim();
-    const viewers = (env.VIEWER_IDS ?? "").split(",").map(value => value.trim());
-    if (!canEdit && !viewers.includes(userId)) return reply({ error: "Sin acceso." }, 403);
+    const config: AccessConfig = {
+      ownerId: env.OWNER_ID.trim(),
+      legacyViewerIds: (env.VIEWER_IDS ?? "").split(",").map(value => value.trim()).filter(Boolean),
+    };
+    const db = drizzle(env.DB);
+    let access;
+    try {
+      access = await resolveAccess(db, clerk, userId, config);
+    } catch (cause) {
+      if (cause instanceof AccessError) return reply({ error: "No se pudo verificar tu acceso. Inténtalo de nuevo." }, cause.status);
+      throw cause;
+    }
+    if (!access) return reply({ error: "Sin acceso." }, 403);
+    const canEdit = access === "owner";
+    if (url.pathname === "/api/accesos") {
+      if (!canEdit) return reply({ error: "Solo el propietario administra los accesos." }, 403);
+      if (request.method === "GET") return reply(await listAccess(db, clerk, config));
+      if (request.method !== "POST") return reply({ error: "Método inválido." }, 405);
+      return saveAccess(request, db, clerk, { ...config, redirectUrl: url.origin + "/" });
+    }
     if (request.method === "GET") return readCartilla(env.DB, canEdit);
     if (request.method !== "POST") return reply({ error: "Método inválido." }, 405);
     if (!canEdit) return reply({ error: "Solo el propietario puede editar." }, 403);
@@ -115,11 +139,29 @@ async function readCartilla(binding: D1Database, canEdit: boolean) {
   });
 }
 
-async function saveChange(request: Request, binding: D1Database) {
-  if (!request.headers.get("content-type")?.startsWith("application/json") ||
-      request.headers.get("sec-fetch-site") === "cross-site") {
-    return reply({ error: "La solicitud no es válida." }, 400);
+function invalidRequest(request: Request) {
+  return !request.headers.get("content-type")?.startsWith("application/json") ||
+    request.headers.get("sec-fetch-site") === "cross-site";
+}
+
+async function saveAccess(request: Request, db: ReturnType<typeof drizzle>, clerk: Clerk, config: Parameters<typeof invite>[3]) {
+  if (invalidRequest(request)) return reply({ error: "La solicitud no es válida." }, 400);
+  const parsed = accessMutation.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return reply({ error: "Revisa el correo electrónico." }, 400);
+  try {
+    switch (parsed.data.action) {
+      case "invite": return reply(await invite(db, clerk, parsed.data.email, config));
+      case "revokeInvitation": return reply(await revokeInvitation(db, clerk, parsed.data.id));
+      case "revokeMember": return reply(await revokeMember(db, parsed.data.userId));
+    }
+  } catch (cause) {
+    if (cause instanceof AccessError) return reply({ error: cause.message }, cause.status);
+    throw cause;
   }
+}
+
+async function saveChange(request: Request, binding: D1Database) {
+  if (invalidRequest(request)) return reply({ error: "La solicitud no es válida." }, 400);
   const parsed = mutation.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     const validationError = parsed.error.issues.find(issue => issue.code === "custom");

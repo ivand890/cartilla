@@ -1,10 +1,11 @@
 import { useAuth } from "@clerk/react";
 
-import { ClipboardList, Dog as DogIcon, ListChecks, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, X } from "lucide-react";
+import { ClipboardList, Dog as DogIcon, ListChecks, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { searchKey, sizes, type Application, type Cartilla, type Dog } from "../lib/cartilla";
 import { vaccines } from "../lib/pendientes";
 import { calculateExpiry, expiryStatus, todayInMexico, validityLabel, validityPeriods, type ValidityPeriod } from "../lib/vigencia";
+import AccessPanel from "./access";
 import PendingCare from "./pending-care";
 
 type Editor =
@@ -172,7 +173,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   const [data, setData] = useState<Cartilla | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<"registry" | "pending">("registry");
+  const [view, setView] = useState<"registry" | "pending" | "access">("registry");
   const [size, setSize] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setSaving] = useState(false);
@@ -277,6 +278,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   const dogs = data?.dogs ?? [];
   const today = todayInMexico();
   const showPending = data?.canEdit && view === "pending";
+  const showAccess = data?.canEdit && view === "access";
   const visible = dogs.filter((dog) => (!size || dog.size === size) && searchKey(dog.name).includes(searchKey(query)));
   const metrics = [
     { label: "Perritos registrados", value: dogs.length, icon: DogIcon, color: "green" },
@@ -304,11 +306,12 @@ export default function Dashboard({ account }: { account: ReactNode }) {
         {data?.canEdit && <nav className="views" aria-label="Vistas de la cartilla">
           <button type="button" aria-pressed={view === "registry"} onClick={() => setView("registry")}><PawPrint size={18}/> Cartilla</button>
           <button type="button" aria-pressed={view === "pending"} onClick={() => setView("pending")}><ClipboardList size={18}/> Pendientes</button>
+          <button type="button" aria-pressed={view === "access"} onClick={() => setView("access")}><Users size={18}/> Accesos</button>
         </nav>}
 
         <div aria-live="polite" role="status" className={notice ? "notice" : "sr-only"}>{notice}</div>
         {loadError && <div className="state" role="alert"><p>{loadError}</p><button className="secondary" onClick={refresh}>Reintentar</button></div>}
-        {showPending ? <PendingCare dogs={dogs} today={today} onRegister={dog => open({ type: "application", dog })}/> : <>
+        {showAccess ? <AccessPanel sessionToken={sessionToken}/> : showPending ? <PendingCare dogs={dogs} today={today} onRegister={dog => open({ type: "application", dog })}/> : <>
           <section className="metrics" aria-label="Resumen del refugio">
             {metrics.map(({ label, value, icon: Icon, color }) => (
               <div className="metric" key={label}>

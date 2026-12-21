@@ -4,5 +4,5 @@
     "jsx": "react-jsx", "strict": true, "noEmit": true, "skipLibCheck": true,
     "types": ["@cloudflare/workers-types", "vite/client"]
   },
-  "include": ["app", "worker", "db", "lib"]
+  "include": ["app", "worker", "db", "lib", "test"]
 }

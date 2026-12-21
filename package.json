@@ -9,7 +9,8 @@
     "dev": "npm run build && wrangler dev",
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "test": "vitest run"
   },
   "dependencies": {
     "@clerk/backend": "^3.0.0",
@@ -26,6 +27,7 @@
     "@types/react-dom": "^19.2.3",
     "typescript": "5.9.3",
     "vite": "8.1.7",
+    "vitest": "5.1.2",
     "wrangler": "4.176.0"
   }
 }
