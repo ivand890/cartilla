@@ -192,6 +192,16 @@ export default function Dashboard({ account }: { account: ReactNode }) {
     }
   }
   useEffect(() => { void refresh(); }, []);
+  // Instalada como app no hay botón de recargar: al volver a primer plano se actualiza la cartilla.
+  useEffect(() => {
+    let hiddenAt = 0;
+    function onVisibility() {
+      if (document.hidden) hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 30_000) void refresh();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   function open(next: Editor | null) {
     setEditor(next);

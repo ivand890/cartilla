@@ -17,4 +17,11 @@ async function start() {
   const config = await response.json() as { publishableKey: string };
   root.render(<ClerkProvider publishableKey={config.publishableKey}><App/></ClerkProvider>);
 }
-start().catch(() => root.render(<main className="state">Revisa la configuración de Clerk en el Worker.</main>));
+// fetch lanza TypeError cuando no hay red; cualquier otro fallo es de configuración.
+start().catch((cause: unknown) => root.render(cause instanceof TypeError || !navigator.onLine
+  ? <main className="state"><p>Sin conexión. Conéctate a internet para ver la cartilla.</p><button className="secondary" onClick={() => location.reload()}>Reintentar</button></main>
+  : <main className="state">Revisa la configuración de Clerk en el Worker.</main>));
+
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  window.addEventListener("load", () => { void navigator.serviceWorker.register("/sw.js"); });
+}
