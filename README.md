@@ -6,7 +6,7 @@ React, TypeScript y Vite sirven la interfaz. Un Worker de Cloudflare sirve los a
 
 ## Configuración
 
-Usa Node 22.13 o posterior y npm. Desde la raíz del proyecto ejecuta
+Usa Node 22.19 o posterior y npm. Desde la raíz del proyecto ejecuta
 
 ```sh
 npm ci
