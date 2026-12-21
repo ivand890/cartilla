@@ -170,3 +170,25 @@ form input, form select { font-weight: 400; }
 .validity-date { color: var(--muted); font-size: .875rem; }
 
 .account { display: flex; align-items: center; gap: 10px; }
+
+.registry-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.more-dogs summary { cursor: pointer; color: var(--green); font-weight: 650; padding-block: 4px; }
+.more-dogs[open] summary { margin-bottom: 8px; }
+.dog-picker { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; }
+.dog-picker legend { font-weight: 650; padding-inline: 4px; }
+.picker-tools { display: flex; gap: 8px; }
+.picker-tools .search { width: auto; flex: 1; }
+.picker-tools .search svg { left: 10px; }
+.picker-tools .search input { padding-left: 33px; }
+.picker-tools input, .picker-tools select { min-height: 38px; padding-block: 6px; font-weight: 400; }
+.picker-bulk { display: flex; gap: 4px; flex-wrap: wrap; }
+.picker-bulk .text-button { min-height: 34px; padding: 4px 8px; }
+.picker-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; border-top: 1px solid var(--line); }
+.picker-list label { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); font-weight: 500; cursor: pointer; }
+.picker-list label.done { cursor: default; color: var(--muted); }
+.picker-list input { width: 18px; min-height: 18px; height: 18px; flex-shrink: 0; accent-color: var(--green); }
+.picker-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 580px) {
+  .picker-tools { flex-direction: column; }
+  .registry-actions .secondary { padding-inline: 9px; }
+}

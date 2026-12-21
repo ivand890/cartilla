@@ -26,6 +26,12 @@ const mutation = z.discriminatedUnion("action", [
   dogInput.extend({ action: z.literal("addDog"), id }),
   dogInput.extend({ action: z.literal("editDog"), id }),
   applicationInput.extend({ action: z.literal("addApplication"), id }),
+  applicationInput.omit({ dogId: true }).extend({
+    action: z.literal("addApplications"),
+    entries: z.array(z.object({ id, dogId: id })).min(1).max(500)
+      .refine(entries => new Set(entries.map(entry => entry.dogId)).size === entries.length &&
+        new Set(entries.map(entry => entry.id)).size === entries.length, "Hay perritos repetidos en la selección."),
+  }),
   applicationInput.omit({ dogId: true }).extend({ action: z.literal("editApplication"), id }),
   z.object({ action: z.literal("removeApplication"), id }),
 ]).superRefine((data, ctx) => {
@@ -138,6 +144,18 @@ async function saveChange(request: Request, binding: D1Database) {
       const existing = await db.select({ id: dogs.id }).from(dogs).where(eq(dogs.id, dogId));
       if (!existing.length) return reply({ error: "No se encontró el perrito." }, 404);
       await db.insert(applications).values({ id, dogId, kind, name, date, ...validityFields(parsed.data) }).onConflictDoNothing();
+      break;
+    }
+    case "addApplications": {
+      const { entries, kind, name, date } = parsed.data;
+      // D1 limita los parámetros por consulta, así que se compara contra todas las fichas.
+      const known = new Set((await db.select({ id: dogs.id }).from(dogs)).map(row => row.id));
+      if (entries.some(entry => !known.has(entry.dogId))) return reply({ error: "No se encontró uno de los perritos." }, 404);
+      const fields = { kind, name, date, ...validityFields(parsed.data) };
+      const [first, ...rest] = entries.map(({ id, dogId }) =>
+        db.insert(applications).values({ id, dogId, ...fields }).onConflictDoNothing());
+      // batch corre en una sola transacción: se guardan todas o ninguna.
+      await db.batch([first, ...rest]);
       break;
     }
     case "editApplication": {

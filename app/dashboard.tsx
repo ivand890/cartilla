@@ -1,6 +1,6 @@
 import { useAuth } from "@clerk/react";
 
-import { ClipboardList, Dog as DogIcon, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, X } from "lucide-react";
+import { ClipboardList, Dog as DogIcon, ListChecks, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { searchKey, sizes, type Application, type Cartilla, type Dog } from "../lib/cartilla";
 import { vaccines } from "../lib/pendientes";
@@ -10,6 +10,7 @@ import PendingCare from "./pending-care";
 type Editor =
   | { type: "dog"; dog?: Dog }
   | { type: "application"; dog: Dog; record?: Application }
+  | { type: "group" }
   | { type: "history"; dog: Dog };
 
 const dateFormat = new Intl.DateTimeFormat("es-MX", {
@@ -69,7 +70,9 @@ function ApplicationEntry({ record, today }: { record: Application; today: strin
   );
 }
 
-function ApplicationFields({ record }: { record?: Application }) {
+type ApplicationDraft = { kind: string; name: string; date: string };
+
+function ApplicationFields({ record, children }: { record?: Application; children?: (draft: ApplicationDraft) => ReactNode }) {
   const [kind, setKind] = useState(record?.kind ?? "vaccine");
   const [name, setName] = useState(record?.name ?? "");
   const [date, setDate] = useState(record?.date ?? "");
@@ -100,7 +103,62 @@ function ApplicationFields({ record }: { record?: Application }) {
         </select>
         {expiry && <span className="optional">Vencimiento <time dateTime={expiry}>{formattedDate(expiry)}</time></span>}
       </label>
+      {children?.({ kind, name, date })}
     </>
+  );
+}
+
+function alreadyRegistered(dog: Dog, { kind, name, date }: ApplicationDraft) {
+  const key = searchKey(name);
+  return Boolean(key && date) && dog.applications.some(item => item.kind === kind && item.date === date && searchKey(item.name) === key);
+}
+
+function DogPicker({ dogs, draft, selected, onChange }: {
+  dogs: Dog[]; draft: ApplicationDraft; selected: Set<string>; onChange: (next: Set<string>) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [size, setSize] = useState("");
+  const visible = dogs.filter(dog => (!size || dog.size === size) && searchKey(dog.name).includes(searchKey(query)));
+  const available = visible.filter(dog => !alreadyRegistered(dog, draft));
+  const count = dogs.filter(dog => selected.has(dog.id) && !alreadyRegistered(dog, draft)).length;
+  function toggle(id: string, checked: boolean) {
+    const next = new Set(selected);
+    if (checked) next.add(id); else next.delete(id);
+    onChange(next);
+  }
+  function setVisible(checked: boolean) {
+    const next = new Set(selected);
+    for (const dog of available) if (checked) next.add(dog.id); else next.delete(dog.id);
+    onChange(next);
+  }
+  return (
+    <fieldset className="dog-picker">
+      <legend>Perritos <span className="optional">· {count} {count === 1 ? "seleccionado" : "seleccionados"}</span></legend>
+      <div className="picker-tools">
+        <label className="search"><Search size={17}/><span className="sr-only">Buscar perrito</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar por nombre"/></label>
+        <label className="select-wrap"><span className="sr-only">Filtrar por tamaño</span><select value={size} onChange={event => setSize(event.target.value)}><option value="">Todos los tamaños</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
+      </div>
+      <div className="picker-bulk">
+        <button type="button" className="text-button" disabled={!available.length} onClick={() => setVisible(true)}>{visible.length === dogs.length ? "Marcar todos" : available.length === 1 ? "Marcar 1 visible" : `Marcar ${available.length} visibles`}</button>
+        <button type="button" className="text-button" disabled={!available.some(dog => selected.has(dog.id))} onClick={() => setVisible(false)}>Desmarcar</button>
+      </div>
+      {visible.length ? (
+        <ul className="picker-list">
+          {visible.map(dog => {
+            const done = alreadyRegistered(dog, draft);
+            return (
+              <li key={dog.id}>
+                <label className={done ? "done" : undefined}>
+                  <input type="checkbox" checked={!done && selected.has(dog.id)} disabled={done} onChange={event => toggle(dog.id, event.target.checked)}/>
+                  <span className="picker-name">{dog.name}</span>
+                  <span className="optional">{done ? "Ya registrada" : dog.size}</span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="missing">No hay perritos que coincidan.</p>}
+    </fieldset>
   );
 }
 
@@ -119,6 +177,8 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setSaving] = useState(false);
   const mutationId = useRef<string | null>(null);
+  const entryIds = useRef(new Map<string, string>());
+  const [selectedDogs, setSelectedDogs] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -136,6 +196,8 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   function open(next: Editor | null) {
     setEditor(next);
     mutationId.current = null;
+    entryIds.current = new Map();
+    setSelectedDogs(new Set(next?.type === "application" && !next.record ? [next.dog.id] : []));
     setError("");
     setConfirmRemove(false);
   }
@@ -174,17 +236,32 @@ export default function Dashboard({ account }: { account: ReactNode }) {
       dog ? "Ficha actualizada." : "Perrito agregado.");
   }
 
-  function saveApplication(event: FormEvent<HTMLFormElement>, dog: Dog, record?: Application) {
+  function saveApplication(event: FormEvent<HTMLFormElement>, record?: Application) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    mutationId.current ??= crypto.randomUUID();
     const validity = form.get("validity");
-    void mutate({
-      action: record ? "editApplication" : "addApplication", id: record?.id ?? mutationId.current, dogId: dog.id,
+    const fields = {
       kind: form.get("kind"), name: form.get("name"), date: form.get("date"),
       validity: validity === "legacy" ? null : validity || null,
       nextDate: validity === "legacy" ? record?.nextDate : null,
-    }, "Aplicación guardada.");
+    };
+    if (record) {
+      void mutate({ action: "editApplication", id: record.id, ...fields }, "Aplicación guardada.");
+      return;
+    }
+    const draft = { kind: String(fields.kind), name: String(fields.name), date: String(fields.date) };
+    const targets = dogs.filter(dog => selectedDogs.has(dog.id) && !alreadyRegistered(dog, draft));
+    if (!targets.length) {
+      setError("Selecciona al menos un perrito que aún no tenga esta aplicación.");
+      return;
+    }
+    // Los IDs se conservan entre reintentos para que el servidor no duplique registros.
+    const entries = targets.map(dog => {
+      if (!entryIds.current.has(dog.id)) entryIds.current.set(dog.id, crypto.randomUUID());
+      return { id: entryIds.current.get(dog.id)!, dogId: dog.id };
+    });
+    void mutate({ action: "addApplications", entries, ...fields },
+      entries.length === 1 ? "Aplicación guardada." : `Aplicación guardada para ${entries.length} perritos.`);
   }
 
   const dogs = data?.dogs ?? [];
@@ -234,7 +311,10 @@ export default function Dashboard({ account }: { account: ReactNode }) {
           <section className="registry" aria-labelledby="registry-title">
             <div className="registry-header">
               <h2 id="registry-title">Perritos del refugio</h2>
-              {data?.canEdit && <button className="primary" onClick={() => open({ type: "dog" })}><Plus size={19}/> Agregar perrito</button>}
+              {data?.canEdit && <div className="registry-actions">
+                {dogs.length > 1 && <button className="secondary" onClick={() => open({ type: "group" })}><ListChecks size={19}/> Registro en grupo</button>}
+                <button className="primary" onClick={() => open({ type: "dog" })}><Plus size={19}/> Agregar perrito</button>
+              </div>}
             </div>
             {!loadError && !data && <div className="state" role="status">Cargando cartilla…</div>}
             {data && dogs.length > 0 && (
@@ -289,15 +369,22 @@ export default function Dashboard({ account }: { account: ReactNode }) {
           </form>
         </Modal>
       )}
-      {editor?.type === "application" && (
-        <Modal title={editor.record ? "Editar aplicación" : "Registrar aplicación"} onClose={() => !saving && open(null)}>
-          <p className="modal-note">{editor.dog.name}</p>
-          <form onSubmit={event => saveApplication(event, editor.dog, editor.record)}>
-            <ApplicationFields record={editor.record}/>
+      {(editor?.type === "application" || editor?.type === "group") && (
+        <Modal title={editor.type === "group" ? "Registro en grupo" : editor.record ? "Editar aplicación" : "Registrar aplicación"} onClose={() => !saving && open(null)}>
+          <p className="modal-note">{editor.type === "group" ? "Registra la misma aplicación en varios perritos a la vez." : editor.dog.name}</p>
+          <form onSubmit={event => saveApplication(event, editor.type === "application" ? editor.record : undefined)}>
+            <ApplicationFields record={editor.type === "application" ? editor.record : undefined}>
+              {draft => editor.type === "group" ? <DogPicker dogs={dogs} draft={draft} selected={selectedDogs} onChange={setSelectedDogs}/> : !editor.record && dogs.length > 1 && (
+                <details className="more-dogs">
+                  <summary>Aplicar también a otros perritos{selectedDogs.size > 1 && <span className="optional"> · {selectedDogs.size - 1} más</span>}</summary>
+                  <DogPicker dogs={[editor.dog, ...dogs.filter(dog => dog.id !== editor.dog.id)]} draft={draft} selected={selectedDogs} onChange={setSelectedDogs}/>
+                </details>
+              )}
+            </ApplicationFields>
             {error && <p className="error" role="alert">{error}</p>}
-            {confirmRemove ? <div className="confirm"><p>¿Eliminar esta aplicación del historial?</p><div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={() => setConfirmRemove(false)}>Volver</button><button type="button" className="danger" disabled={saving} onClick={() => mutate({ action: "removeApplication", id: editor.record?.id }, "Aplicación eliminada.")}>Eliminar aplicación</button></div></div> : (
+            {confirmRemove ? <div className="confirm"><p>¿Eliminar esta aplicación del historial?</p><div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={() => setConfirmRemove(false)}>Volver</button><button type="button" className="danger" disabled={saving} onClick={() => editor.type === "application" && mutate({ action: "removeApplication", id: editor.record?.id }, "Aplicación eliminada.")}>Eliminar aplicación</button></div></div> : (
               <div className="modal-actions">
-                {editor.record && <button type="button" className="text-button remove" aria-label="Eliminar aplicación" disabled={saving} onClick={() => setConfirmRemove(true)}><Trash2 size={19}/></button>}
+                {editor.type === "application" && editor.record && <button type="button" className="text-button remove" aria-label="Eliminar aplicación" disabled={saving} onClick={() => setConfirmRemove(true)}><Trash2 size={19}/></button>}
                 <button type="button" className="secondary" disabled={saving} onClick={() => open(null)}>Cancelar</button>
                 <button className="primary" disabled={saving}>{saving ? "Guardando…" : "Guardar aplicación"}</button>
               </div>
