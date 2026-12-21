@@ -168,3 +168,5 @@ form input, form select { font-weight: 400; }
 .validity-info .soon { color: #8c4311; background: #fff0dc; }
 .validity-info .expired { color: #932d32; background: #fce6e6; }
 .validity-date { color: var(--muted); font-size: .875rem; }
+
+.account { display: flex; align-items: center; gap: 10px; }

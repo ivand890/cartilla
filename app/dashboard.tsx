@@ -1,4 +1,4 @@
-"use client";
+import { useAuth } from "@clerk/react";
 
 import { ClipboardList, Dog as DogIcon, PawPrint, Pencil, Plus, Search, Shield, Syringe, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -20,8 +20,9 @@ function formattedDate(date: string) {
   return dateFormat.format(new Date(date + "T00:00:00Z"));
 }
 
-async function getCartilla(): Promise<Cartilla> {
-  const response = await fetch("/api/cartilla", { cache: "no-store" });
+async function getCartilla(token: string): Promise<Cartilla> {
+  const response = await fetch("/api/cartilla", { cache: "no-store", headers: { Authorization: "Bearer " + token } });
+  if (response.status === 403) throw new Error("Tu cuenta aún no tiene acceso a esta cartilla.");
   if (!response.ok) throw new Error("No se pudo cargar la cartilla.");
   return response.json();
 }
@@ -103,7 +104,13 @@ function ApplicationFields({ record }: { record?: Application }) {
   );
 }
 
-export default function Dashboard() {
+export default function Dashboard({ account }: { account: ReactNode }) {
+  const { getToken } = useAuth();
+  async function sessionToken() {
+    const token = await getToken();
+    if (!token) throw new Error("Inicia sesión otra vez.");
+    return token;
+  }
   const [data, setData] = useState<Cartilla | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
@@ -119,7 +126,7 @@ export default function Dashboard() {
   async function refresh() {
     try {
       setLoadError("");
-      setData(await getCartilla());
+      setData(await getCartilla(await sessionToken()));
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : "No se pudo cargar la cartilla.");
     }
@@ -140,7 +147,7 @@ export default function Dashboard() {
     try {
       const response = await fetch("/api/cartilla", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + await sessionToken() },
         body: JSON.stringify(payload),
       });
       if (!response.ok) {
@@ -194,8 +201,8 @@ export default function Dashboard() {
     <>
       <header className="site-header">
         <div className="shell header-inner">
-          <span className="brand"><span className="brand-mark"><PawPrint size={21}/></span> Cartilla del refugio</span>
-          {data && <span className="role"><Shield size={15}/>{data.canEdit ? "Propietario" : "Solo lectura"}</span>}
+          <span className="brand"><span className="brand-mark"><PawPrint size={21}/></span> Cartilla</span>
+          <div className="account">{data && <span className="role"><Shield size={15}/>{data.canEdit ? "Propietario" : "Solo lectura"}</span>}{account}</div>
         </div>
       </header>
       <main className="shell">
