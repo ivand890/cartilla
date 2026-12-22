@@ -1,7 +1,8 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import type { Application } from "../lib/cartilla";
+import type { Application, Dog } from "../lib/cartilla";
 import { expiryStatus } from "../lib/vigencia";
+import { DogAvatar } from "./photos";
 
 const dateFormat = new Intl.DateTimeFormat("es-MX", {
   day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
@@ -77,10 +78,10 @@ export function ValidityBadge({ record, today }: { record: Application; today: s
   );
 }
 
-export function DogProfile({ name, size }: { name: string; size: string }) {
+export function DogProfile({ dog: { name, size, photoId } }: { dog: Dog }) {
   return (
     <div className="dog-profile">
-      <span className="dog-avatar" aria-hidden="true">{Array.from(name.trim())[0]?.toUpperCase()}</span>
+      <DogAvatar name={name} photoId={photoId}/>
       <div><h3>{name}</h3><span>{size}</span></div>
     </div>
   );

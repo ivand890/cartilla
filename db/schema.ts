@@ -5,6 +5,8 @@ export const dogs = sqliteTable("dogs", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   size: text("size").notNull(),
+  // Nombre de la foto en R2. Cambia con cada foto nueva.
+  photoId: text("photo_id"),
 });
 
 export const applications = sqliteTable("applications", {

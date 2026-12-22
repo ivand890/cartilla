@@ -6,7 +6,7 @@ const today = "2026-12-21";
 
 function dog(...records: [kind: string, name: string, date: string, nextDate?: string][]): Dog {
   const applications: Application[] = records.map(([kind, name, date, nextDate], index) => ({ id: String(index), dogId: "d", kind, name, date, nextDate }));
-  return { id: "d", name: "Canela", size: "Mediano", applications };
+  return { id: "d", name: "Canela", size: "Mediano", photoId: null, applications };
 }
 
 describe("latestApplications", () => {

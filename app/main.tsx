@@ -1,13 +1,35 @@
 import { esMX } from "@clerk/localizations/es-MX";
 import { ClerkProvider, SignIn, SignUp, UserButton, useAuth } from "@clerk/react";
 import { PawPrint } from "lucide-react";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import Dashboard from "./dashboard";
 import "./globals.css";
 
 // Los mismos colores de globals.css, porque Clerk calcula tonos a partir de ellos.
-const appearance = { variables: { colorPrimary: "#235945", colorForeground: "#18322b", borderRadius: "9px" } };
+const appearances = {
+  light: { variables: { colorPrimary: "#235945", colorForeground: "#18322b", borderRadius: "9px" } },
+  dark: {
+    variables: {
+      colorPrimary: "#2f7a5d", colorPrimaryForeground: "#ffffff", colorForeground: "#e4ece7", colorMutedForeground: "#a3b5ac",
+      colorBackground: "#19231f", colorMuted: "#223029", colorInput: "#19231f", colorInputForeground: "#e4ece7",
+      // Clerk saca de colorNeutral sus bordes y fondos al pasar el cursor.
+      colorNeutral: "#e4ece7", colorDanger: "#f2a5a1", colorShadow: "#000000", borderRadius: "9px",
+    },
+  },
+};
+
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function onThemeChange(callback: () => void) {
+  darkQuery.addEventListener("change", callback);
+  return () => darkQuery.removeEventListener("change", callback);
+}
+
+// El resto de la interfaz cambia de tema con CSS; Clerk necesita recibir los colores.
+function ThemedClerk({ publishableKey, children }: { publishableKey: string; children: ReactNode }) {
+  const dark = useSyncExternalStore(onThemeChange, () => darkQuery.matches);
+  return <ClerkProvider publishableKey={publishableKey} localization={esMX} appearance={dark ? appearances.dark : appearances.light}>{children}</ClerkProvider>;
+}
 
 function Welcome({ children }: { children: ReactNode }) {
   return (
@@ -43,7 +65,7 @@ async function start() {
   const response = await fetch("/api/config");
   if (!response.ok) throw new Error();
   const config = await response.json() as { publishableKey: string };
-  root.render(<ClerkProvider publishableKey={config.publishableKey} localization={esMX} appearance={appearance}><App/></ClerkProvider>);
+  root.render(<ThemedClerk publishableKey={config.publishableKey}><App/></ThemedClerk>);
 }
 // fetch lanza TypeError cuando no hay red; cualquier otro fallo es de configuración.
 start().catch((cause: unknown) => {

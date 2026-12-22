@@ -4,7 +4,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { applications, dogs } from "../db/schema";
-import { sizes } from "../lib/cartilla";
+import { photoLimits, sizes, type NewPhoto } from "../lib/cartilla";
 import { calculateExpiry, validityPeriods } from "../lib/vigencia";
 import { AccessError, invite, listAccess, resolveAccess, revokeInvitation, revokeMember, type AccessConfig, type Clerk } from "./access";
 
@@ -13,7 +13,12 @@ import { AccessError, invite, listAccess, resolveAccess, revokeInvitation, revok
 const id = z.guid();
 const name = z.string().trim().min(1).max(100);
 const date = z.iso.date();
-const dogInput = z.object({ name, size: z.enum(sizes) });
+// Todo JPEG empieza con los bytes FF D8 FF, que en base64 son "/9j/".
+const jpeg = (limit: number) => z.string().refine(value => value.length <= limit && value.length % 4 === 0 && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value),
+  "La foto no es válida o pesa demasiado. Elige otra.");
+// Sin photo la foto se queda igual; con null se quita.
+const photo = z.object({ id, image: jpeg(photoLimits.image), thumb: jpeg(photoLimits.thumb) }).nullish();
+const dogInput = z.object({ name, size: z.enum(sizes), photo });
 const applicationInput = z.object({
   dogId: id,
   kind: z.enum(["vaccine", "dewormer"]),
@@ -49,6 +54,8 @@ const mutation = z.discriminatedUnion("action", [
   }
 });
 
+type DogMutation = Extract<z.infer<typeof mutation>, { action: "addDog" | "editDog" }>;
+
 const accessMutation = z.discriminatedUnion("action", [
   z.object({ action: z.literal("invite"), email: z.string().trim().toLowerCase().pipe(z.email().max(254)) }),
   z.object({ action: z.literal("revokeInvitation"), id }),
@@ -67,6 +74,7 @@ function reply(payload: unknown, status = 200) {
 
 interface Env {
   DB: D1Database;
+  PHOTOS: R2Bucket;
   CLERK_PUBLISHABLE_KEY: string;
   CLERK_SECRET_KEY: string;
   OWNER_ID: string;
@@ -80,7 +88,8 @@ export default {
       return reply({ error: "Falta configurar el acceso." }, 503);
     }
     if (url.pathname === "/api/config") return reply({ publishableKey: env.CLERK_PUBLISHABLE_KEY });
-    if (url.pathname !== "/api/cartilla" && url.pathname !== "/api/accesos") return reply({ error: "Ruta desconocida." }, 404);
+    const photoPath = /^\/api\/fotos\/([0-9a-fA-F-]{36})(\/mini)?$/.exec(url.pathname);
+    if (url.pathname !== "/api/cartilla" && url.pathname !== "/api/accesos" && !photoPath) return reply({ error: "Ruta desconocida." }, 404);
     if (!request.headers.get("Authorization")?.startsWith("Bearer ")) {
       return reply({ error: "Inicia sesión." }, 401);
     }
@@ -114,10 +123,14 @@ export default {
       if (request.method !== "POST") return reply({ error: "Método inválido." }, 405);
       return saveAccess(request, db, clerk, { ...config, redirectUrl: url.origin + "/" });
     }
+    if (photoPath) {
+      if (request.method !== "GET") return reply({ error: "Método inválido." }, 405);
+      return readPhoto(env.PHOTOS, photoPath[1], photoPath[2] ? "thumb" : "image");
+    }
     if (request.method === "GET") return readCartilla(env.DB, canEdit);
     if (request.method !== "POST") return reply({ error: "Método inválido." }, 405);
     if (!canEdit) return reply({ error: "Solo el propietario puede editar." }, 403);
-    return saveChange(request, env.DB);
+    return saveChange(request, env.DB, env.PHOTOS);
   },
 };
 
@@ -137,6 +150,43 @@ async function readCartilla(binding: D1Database, canEdit: boolean) {
     canEdit,
     dogs: profiles.map((profile) => ({ ...profile, applications: byDog.get(profile.id) ?? [] })),
   });
+}
+
+const photoKeys = (id: string) => ({ image: `fotos/${id}.jpg`, thumb: `fotos/${id}-mini.jpg` });
+
+async function readPhoto(bucket: R2Bucket, id: string, version: keyof ReturnType<typeof photoKeys>) {
+  const object = await bucket.get(photoKeys(id)[version]);
+  if (!object) return reply({ error: "No se encontró la foto." }, 404);
+  return new Response(object.body, {
+    headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+  });
+}
+
+async function storePhoto(bucket: R2Bucket, { id, image, thumb }: NewPhoto) {
+  const keys = photoKeys(id);
+  const options = { httpMetadata: { contentType: "image/jpeg" } };
+  const bytes = (base64: string) => Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+  await Promise.all([bucket.put(keys.image, bytes(image), options), bucket.put(keys.thumb, bytes(thumb), options)]);
+}
+
+// D1 y R2 no comparten transacción. Primero se sube la foto nueva, luego se guarda la
+// ficha y al final se borra la anterior: si algo falla sobra un archivo, pero nunca
+// queda una ficha que apunte a una foto que no existe.
+async function saveDog(db: ReturnType<typeof drizzle>, bucket: R2Bucket, { action, id, name, size, photo }: DogMutation) {
+  const [existing] = await db.select({ photoId: dogs.photoId }).from(dogs).where(eq(dogs.id, id));
+  if (action === "editDog" && !existing) return reply({ error: "No se encontró el perrito." }, 404);
+  if (photo) await storePhoto(bucket, photo);
+  // Sin foto en la petición, photoId queda undefined y Drizzle no toca la columna.
+  const photoId = photo === undefined ? undefined : photo?.id ?? null;
+  if (action === "editDog") await db.update(dogs).set({ name, size, photoId }).where(eq(dogs.id, id));
+  else {
+    const insert = db.insert(dogs).values({ id, name, size, photoId });
+    await (photoId === undefined ? insert.onConflictDoNothing() : insert.onConflictDoUpdate({ target: dogs.id, set: { photoId } }));
+  }
+  if (photoId !== undefined && existing?.photoId && existing.photoId !== photoId) {
+    await bucket.delete(Object.values(photoKeys(existing.photoId))).catch(cause => console.error("No se pudo borrar la foto anterior.", cause));
+  }
+  return reply({ ok: true });
 }
 
 function invalidRequest(request: Request) {
@@ -160,7 +210,7 @@ async function saveAccess(request: Request, db: ReturnType<typeof drizzle>, cler
   }
 }
 
-async function saveChange(request: Request, binding: D1Database) {
+async function saveChange(request: Request, binding: D1Database, bucket: R2Bucket) {
   if (invalidRequest(request)) return reply({ error: "La solicitud no es válida." }, 400);
   const parsed = mutation.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -170,17 +220,9 @@ async function saveChange(request: Request, binding: D1Database) {
 
   const db = drizzle(binding);
   switch (parsed.data.action) {
-    case "addDog": {
-      const { id, name, size } = parsed.data;
-      await db.insert(dogs).values({ id, name, size }).onConflictDoNothing();
-      break;
-    }
-    case "editDog": {
-      const { id, name, size } = parsed.data;
-      const rows = await db.update(dogs).set({ name, size }).where(eq(dogs.id, id)).returning({ id: dogs.id });
-      if (!rows.length) return reply({ error: "No se encontró el perrito." }, 404);
-      break;
-    }
+    case "addDog":
+    case "editDog":
+      return saveDog(db, bucket, parsed.data);
     case "addApplication": {
       const { id, dogId, kind, name, date } = parsed.data;
       const existing = await db.select({ id: dogs.id }).from(dogs).where(eq(dogs.id, dogId));

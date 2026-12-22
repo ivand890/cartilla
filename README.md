@@ -1,8 +1,8 @@
 # Cartilla
 
-Registro de vacunas y desparasitaciones de un refugio. La cartilla muestra el historial y la vigencia de cada aplicación. La vista Pendientes agrupa las faltantes y vencidas por tamaño y vacuna. La zona horaria es America/Mexico_City.
+Registro de vacunas y desparasitaciones de un refugio. La cartilla muestra el historial y la vigencia de cada aplicación. La vista Pendientes agrupa las faltantes y vencidas por tamaño y vacuna. La zona horaria es America/Mexico_City. Cada perrito puede llevar una foto, y la interfaz sigue el tema claro u oscuro del sistema.
 
-React, TypeScript y Vite sirven la interfaz. Un Worker de Cloudflare sirve los archivos y la API en el mismo dominio. Drizzle usa D1. Clerk autentica al propietario y a los familiares.
+React, TypeScript y Vite sirven la interfaz. Un Worker de Cloudflare sirve los archivos y la API en el mismo dominio. Drizzle usa D1. Las fotos viven en R2. Clerk autentica al propietario y a los familiares.
 
 ## Configuración
 
@@ -34,7 +34,7 @@ npm run dev
 
 Abre la dirección de Wrangler en localhost. El comando compila la interfaz antes de arrancar. Repite la compilación al cambiar el frontend. Comprueba que una cuenta invitada pueda leer, que el propietario pueda editar y que una cuenta sin invitación reciba un 403.
 
-Las pruebas automáticas usan una D1 local en memoria y un Clerk simulado. No necesitan claves ni red.
+Las pruebas automáticas usan una D1 y un R2 locales en memoria y un Clerk simulado. No necesitan claves ni red.
 
 ```sh
 npm test
@@ -45,9 +45,10 @@ npm test
 ```sh
 npx wrangler login
 npx wrangler d1 create cartilla
+npx wrangler r2 bucket create cartilla-fotos
 ```
 
-Sustituye el UUID de ejemplo de `database_id` en `wrangler.jsonc` por el de la base creada. Conserva el binding DB y la carpeta de migraciones drizzle. Si Wrangler ofrece editar el archivo, evita duplicar el binding. Ejecuta
+Sustituye el UUID de ejemplo de `database_id` en `wrangler.jsonc` por el de la base creada. Conserva los bindings DB y PHOTOS y la carpeta de migraciones drizzle. Si Wrangler ofrece editar el archivo, evita duplicar el binding. Ejecuta
 
 ```sh
 npm run db:remote
@@ -80,6 +81,16 @@ Quitar el acceso marca la baja en D1 y la conserva. Ni un enlace antiguo ni `VIE
 ### Migración de VIEWER_IDS
 
 Al desplegar esta versión, las cuentas de `VIEWER_IDS` se copian a D1 la primera vez que entran o que el propietario abre Accesos. Cuando todas aparezcan en la lista, vacía el secreto con `npx wrangler secret put VIEWER_IDS` y un valor vacío. Mientras tanto se conservan las bajas que registres en Accesos.
+
+## Fotos
+
+El propietario agrega, cambia o quita la foto desde la ficha del perrito. Los lectores solo la ven. Hay una foto por perrito.
+
+El navegador reduce la imagen antes de subirla: una versión de hasta 1200 px y una miniatura de 160 px, ambas en JPEG y sin los metadatos del original, como la ubicación. Se guardan en un bucket privado de R2 y D1 conserva solo su identificador. El Worker las entrega con los mismos permisos que la cartilla, así que el bucket no necesita acceso público ni dominio. El dispositivo no las conserva al cerrar la aplicación.
+
+Al cambiar o quitar una foto, el Worker borra la anterior de R2. Los respaldos SQL de D1 no incluyen las fotos.
+
+En una instalación que ya existía, crea el bucket y agrega `r2_buckets` a `wrangler.jsonc`, como en `wrangler.example.jsonc`, antes de desplegar.
 
 ## Google Sign-In en producción
 

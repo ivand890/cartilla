@@ -6,7 +6,9 @@ import { getPendingCare, hasExpiry, latestApplications, type ExpiryFilter } from
 import { expiryWarningDays, todayInMexico } from "../lib/vigencia";
 import AccessPanel from "./access";
 import { alreadyRegistered, ApplicationFields, DogPicker, type ApplicationPreset } from "./application-form";
+import DogForm, { type DogFields } from "./dog-form";
 import PendingCare from "./pending-care";
+import { DogPhoto, PhotoProvider } from "./photos";
 import { DogProfile, formattedDate, ListSkeleton, Modal, Toast, ValidityBadge } from "./ui";
 
 // fromHistory indica que al cerrar o guardar se regresa al historial del perrito.
@@ -165,11 +167,9 @@ export default function Dashboard({ account }: { account: ReactNode }) {
     }
   }
 
-  function saveDog(event: FormEvent<HTMLFormElement>, dog?: Dog) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  function saveDog(fields: DogFields, dog?: Dog) {
     mutationId.current ??= crypto.randomUUID();
-    void mutate({ action: dog ? "editDog" : "addDog", id: dog?.id ?? mutationId.current, name: form.get("name"), size: form.get("size") },
+    void mutate({ action: dog ? "editDog" : "addDog", id: dog?.id ?? mutationId.current, ...fields },
       dog ? "Ficha actualizada." : "Perrito agregado.");
   }
 
@@ -225,7 +225,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
   }
 
   return (
-    <>
+    <PhotoProvider sessionToken={sessionToken}>
       <header className="site-header">
         <div className="shell header-inner">
           <span className="brand"><span className="brand-mark"><PawPrint size={21}/></span> Cartilla</span>
@@ -280,7 +280,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
                       const { dewormer, vaccines } = latestApplications(dog);
                       return (
                         <article className="dog-row" key={dog.id} aria-label={dog.name}>
-                          <DogProfile name={dog.name} size={dog.size}/>
+                          <DogProfile dog={dog}/>
                           <div className="cell"><span className="cell-label"><Shield size={15}/> Última desparasitación</span>
                             {dewormer ? <ApplicationEntry record={dewormer} today={today}/> : <span className="missing">Sin registro</span>}
                           </div>
@@ -312,14 +312,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
       <Toast message={editor ? "" : notice} onDismiss={() => setNotice("")}/>
       {editor?.type === "dog" && (
         <Modal title={editor.dog ? "Editar ficha" : "Agregar perrito"} onClose={closeEditor}>
-          <form onSubmit={event => saveDog(event, editor.dog)}>
-            <label>Nombre <input name="name" required maxLength={100} autoComplete="off" autoCapitalize="words" data-autofocus defaultValue={editor.dog?.name}/></label>
-            <label>Tamaño <select name="size" required defaultValue={editor.dog?.size ?? ""}><option value="" disabled>Selecciona su tamaño</option>{sizes.map(value => <option key={value}>{value}</option>)}</select></label>
-            <div className="modal-footer">
-              {error && <p className="error" role="alert">{error}</p>}
-              <div className="modal-actions"><button type="button" className="secondary" disabled={saving} onClick={closeEditor}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Guardando…" : "Guardar ficha"}</button></div>
-            </div>
-          </form>
+          <DogForm dog={editor.dog} saving={saving} error={error} onSave={fields => saveDog(fields, editor.dog)} onCancel={closeEditor}/>
         </Modal>
       )}
       {(editor?.type === "application" || editor?.type === "group") && (
@@ -362,6 +355,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
       {historyDog && (
         <Modal title={"Historial de " + historyDog.name} note={historyDog.size} dismissOnBackdrop onClose={closeEditor}>
           <div className={notice ? "notice" : "sr-only"} role="status">{notice}</div>
+          {historyDog.photoId && <DogPhoto name={historyDog.name} photoId={historyDog.photoId}/>}
           {historyDog.applications.length ? (
             <ul className="history">
               {historyDog.applications.map(record => (
@@ -375,6 +369,6 @@ export default function Dashboard({ account }: { account: ReactNode }) {
           {data?.canEdit && <div className="modal-footer"><div className="modal-actions"><button className="secondary" onClick={() => open({ type: "dog", dog: historyDog, fromHistory: true })}><Pencil size={16}/> Editar ficha</button><button className="primary" onClick={() => open({ type: "application", dog: historyDog, fromHistory: true })}><Plus size={18}/> Registrar aplicación</button></div></div>}
         </Modal>
       )}
-    </>
+    </PhotoProvider>
   );
 }

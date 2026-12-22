@@ -56,7 +56,7 @@ export default function PendingCare({ summary, hasDogs, onRegister }: {
         <div className="dog-list">
           {summary.entries.map(({ dog, dewormer, vaccines }) => (
             <article className="dog-row pending-row" key={dog.id} aria-label={dog.name}>
-              <DogProfile name={dog.name} size={dog.size}/>
+              <DogProfile dog={dog}/>
               <ul className="pending-tags" aria-label={"Pendientes de " + dog.name}>
                 {dewormer && <li><button className="pending-tag yellow" onClick={() => onRegister(dog, { kind: "dewormer", name: "" })}><Plus size={16}/> Desparasitación</button></li>}
                 {vaccines.map(vaccine => <li key={vaccine}><button className="pending-tag purple" onClick={() => onRegister(dog, { kind: "vaccine", name: vaccine })}><Plus size={16}/> {vaccine}</button></li>)}

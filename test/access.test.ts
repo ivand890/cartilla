@@ -75,11 +75,14 @@ const { default: worker } = await import("../worker/index");
 const migrations = import.meta.glob("../drizzle/*.sql", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 const owner = "user_owner";
-let proxy: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+type Bindings = { DB: D1Database; PHOTOS: R2Bucket };
+let proxy: Awaited<ReturnType<typeof getPlatformProxy<Bindings>>>;
 let viewerIds = "";
+let photos: R2Bucket;
+const storedPhotos = async () => (await proxy.env.PHOTOS.list()).objects.map(object => object.key).sort();
 
 beforeAll(async () => {
-  proxy = await getPlatformProxy<{ DB: D1Database }>({ configPath: "test/wrangler.test.jsonc", persist: false });
+  proxy = await getPlatformProxy<Bindings>({ configPath: "test/wrangler.test.jsonc", persist: false });
   for (const file of Object.keys(migrations).sort()) {
     for (const statement of migrations[file].split("--> statement-breakpoint")) {
       if (statement.trim()) await proxy.env.DB.prepare(statement).run();
@@ -93,6 +96,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await proxy.env.DB.batch(["applications", "dogs", "members", "invitations"].map(table => proxy.env.DB.prepare(`DELETE FROM ${table}`)));
+  photos = proxy.env.PHOTOS;
+  for (const key of await storedPhotos()) await photos.delete(key);
   clerk.state.users.clear();
   clerk.state.invitations.length = 0;
   clerk.state.fail = {};
@@ -100,14 +105,18 @@ beforeEach(async () => {
   viewerIds = "";
 });
 
-async function call(path: string, userId: string, body?: object) {
+async function send(path: string, userId: string, body?: object) {
   const request = new Request("https://cartilla.test" + path, {
     method: body ? "POST" : "GET",
     headers: { Authorization: "Bearer " + userId, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const env = { DB: proxy.env.DB, CLERK_PUBLISHABLE_KEY: "pk_test", CLERK_SECRET_KEY: "sk_test", OWNER_ID: owner, VIEWER_IDS: viewerIds };
-  const response = await worker.fetch(request, env);
+  const env = { DB: proxy.env.DB, PHOTOS: photos, CLERK_PUBLISHABLE_KEY: "pk_test", CLERK_SECRET_KEY: "sk_test", OWNER_ID: owner, VIEWER_IDS: viewerIds };
+  return worker.fetch(request, env);
+}
+
+async function call(path: string, userId: string, body?: object) {
+  const response = await send(path, userId, body);
   return { status: response.status, body: await response.json() as Record<string, any> };
 }
 
@@ -359,5 +368,101 @@ describe("revocación", () => {
     clerk.state.fail.getUser = new TypeError("fetch failed");
     expect((await call("/api/cartilla", "user_legado")).status).toBe(200);
     expect(await rows("members")).toMatchObject([{ user_id: "user_legado", email: "" }]);
+  });
+});
+
+describe("fotos", () => {
+  const encode = (...bytes: number[]) => Buffer.from([0xff, 0xd8, 0xff, ...bytes]).toString("base64");
+  const newPhoto = () => ({ id: crypto.randomUUID(), image: encode(1, 2, 3), thumb: encode(4) });
+  const profile = { id: "7b0c1f0e-5a51-4c0a-9a53-2f1f8f0b8f11", name: "Canela", size: "Mediano" };
+  const save = (fields: object, action = "editDog") => call("/api/cartilla", owner, { action, ...profile, ...fields });
+  const savedPhotoId = async () => (await call("/api/cartilla", owner)).body.dogs[0].photoId;
+
+  it("guarda la foto con la ficha y entrega las dos versiones", async () => {
+    const photo = newPhoto();
+    expect((await save({ photo }, "addDog")).status).toBe(200);
+    expect((await save({ photo }, "addDog")).status).toBe(200);
+    expect((await call("/api/cartilla", owner)).body.dogs).toEqual([{ ...profile, photoId: photo.id, applications: [] }]);
+    const full = await send("/api/fotos/" + photo.id, owner);
+    expect(full.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(full.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(Buffer.from(await full.arrayBuffer()).toString("base64")).toBe(photo.image);
+    const mini = await send(`/api/fotos/${photo.id}/mini`, owner);
+    expect(Buffer.from(await mini.arrayBuffer()).toString("base64")).toBe(photo.thumb);
+  });
+
+  it("editar conserva, cambia o quita la foto", async () => {
+    const [first, second] = [newPhoto(), newPhoto()];
+    await save({}, "addDog");
+    expect(await savedPhotoId()).toBeNull();
+    await save({ photo: first });
+    await save({ name: "Canelita" });
+    expect(await savedPhotoId()).toBe(first.id);
+    await save({ photo: second });
+    expect(await savedPhotoId()).toBe(second.id);
+    expect(await storedPhotos()).toEqual([`fotos/${second.id}-mini.jpg`, `fotos/${second.id}.jpg`]);
+    expect((await call("/api/fotos/" + first.id, owner)).status).toBe(404);
+    await save({ photo: null });
+    expect(await savedPhotoId()).toBeNull();
+    expect(await storedPhotos()).toEqual([]);
+  });
+
+  it("rechaza lo que no es JPEG o pesa demasiado sin tocar la ficha", async () => {
+    await save({}, "addDog");
+    for (const image of ["", Buffer.from("<svg/>").toString("base64"), "/9j/no-es-base64", "/9j/" + "A".repeat(1_500_000)]) {
+      const response = await save({ name: "Otro", photo: { ...newPhoto(), image } });
+      expect(response).toMatchObject({ status: 400, body: { error: expect.stringMatching(/La foto no es válida/) } });
+    }
+    expect(await rows("dogs")).toMatchObject([{ name: "Canela" }]);
+    expect(await storedPhotos()).toEqual([]);
+  });
+
+  it("si R2 falla al subir, la ficha conserva su foto", async () => {
+    const [first, second] = [newPhoto(), newPhoto()];
+    await save({ photo: first }, "addDog");
+    photos = { put: async () => { throw new Error("R2"); } } as unknown as R2Bucket;
+    await expect(save({ name: "Otro", photo: second })).rejects.toThrow("R2");
+    photos = proxy.env.PHOTOS;
+    expect(await rows("dogs")).toMatchObject([{ name: "Canela", photo_id: first.id }]);
+    expect((await send("/api/fotos/" + first.id, owner)).status).toBe(200);
+  });
+
+  it("si R2 falla al borrar la anterior, el cambio se guarda", async () => {
+    const [first, second] = [newPhoto(), newPhoto()];
+    await save({ photo: first }, "addDog");
+    const real = proxy.env.PHOTOS;
+    photos = { put: real.put.bind(real), delete: async () => { throw new Error("R2"); } } as unknown as R2Bucket;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await save({ photo: second })).status).toBe(200);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+    expect(await savedPhotoId()).toBe(second.id);
+  });
+
+  it("reintentar el alta con otra foto deja solo la última", async () => {
+    const [first, second] = [newPhoto(), newPhoto()];
+    await save({ photo: first }, "addDog");
+    await save({ photo: second }, "addDog");
+    expect(await savedPhotoId()).toBe(second.id);
+    expect(await storedPhotos()).toHaveLength(2);
+  });
+
+  it("no guarda una foto sin perrito", async () => {
+    expect((await save({ photo: newPhoto() })).status).toBe(404);
+    expect(await storedPhotos()).toEqual([]);
+  });
+
+  it("un lector ve las fotos; sin acceso o sin sesión no se entregan", async () => {
+    const photo = newPhoto();
+    await save({ photo }, "addDog");
+    addUser("user_lectora", "lectora@example.com");
+    await invite("lectora@example.com");
+    addUser("user_extrano", "extrano@example.com");
+    expect((await send("/api/fotos/" + photo.id, "user_lectora")).status).toBe(200);
+    expect((await send("/api/cartilla", "user_lectora", { action: "editDog", ...profile, photo: null })).status).toBe(403);
+    expect((await send("/api/fotos/" + photo.id, "user_extrano")).status).toBe(403);
+    expect((await send("/api/fotos/" + photo.id, "anonimo")).status).toBe(401);
+    await call("/api/accesos", owner, { action: "revokeMember", userId: "user_lectora" });
+    expect((await send("/api/fotos/" + photo.id, "user_lectora")).status).toBe(403);
   });
 });

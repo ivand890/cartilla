@@ -1,6 +1,7 @@
-// Configuración solo para las pruebas: una D1 local en memoria, sin datos reales.
+// Configuración solo para las pruebas: una D1 y un R2 locales en memoria, sin datos reales.
 {
   "name": "cartilla-test",
   "compatibility_date": "2026-05-15",
-  "d1_databases": [{ "binding": "DB", "database_name": "cartilla-test", "database_id": "00000000-0000-4000-8000-000000000000" }]
+  "d1_databases": [{ "binding": "DB", "database_name": "cartilla-test", "database_id": "00000000-0000-4000-8000-000000000000" }],
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "cartilla-fotos-test" }]
 }
