@@ -289,6 +289,7 @@ export default function Dashboard({ account }: { account: ReactNode }) {
                           </div>
                           <div className="row-actions">
                             {data.canEdit && <button className="secondary" onClick={() => open({ type: "application", dog })}><Plus size={17}/> <span>Registrar aplicación<span className="sr-only"> de {dog.name}</span></span></button>}
+                            {data.canEdit && <button className="text-button" onClick={() => open({ type: "dog", dog })}><span>Editar ficha<span className="sr-only"> de {dog.name}</span></span></button>}
                             <button className="text-button" onClick={() => openHistory(dog)}><span>Ver historial<span className="sr-only"> de {dog.name}</span></span></button>
                           </div>
                         </article>
